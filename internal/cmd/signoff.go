@@ -21,6 +21,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/sidecar"
 	"github.com/CircleCI-Public/chunk-cli/internal/signoff"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui"
+	"github.com/CircleCI-Public/chunk-cli/internal/validate"
 )
 
 // envSignoffLocal turns on running the commands on this machine when it is "1".
@@ -154,6 +155,7 @@ func runSignoff(cmd *cobra.Command, force bool, rawFlowID string, flowIDSet bool
 	// With every command reused nothing runs, so no sidecar is reaped, created or
 	// acquired.
 	target := signoffTarget{finish: func() {}, release: func() {}}
+	needShared := needsSharedSidecar(commands, reused)
 	if len(reused) < len(commands) {
 		// Command output is progress, so it goes to stderr and leaves stdout for
 		// the lines that say how each command ended.
@@ -161,7 +163,7 @@ func runSignoff(cmd *cobra.Command, force bool, rawFlowID string, flowIDSet bool
 		if os.Getenv(envSignoffLocal) == "1" {
 			target = localSignoffTarget(checkout, outputStreams)
 		} else {
-			target, err = sidecarSignoffTarget(ctx, client, rc, orgID, dir, checkout, statusFn, streams, outputStreams)
+			target, err = sidecarSignoffTarget(ctx, client, rc, orgID, dir, checkout, needShared, statusFn, streams, outputStreams)
 			if err != nil {
 				return err
 			}
@@ -218,6 +220,18 @@ func runSignoff(cmd *cobra.Command, force bool, rawFlowID string, flowIDSet bool
 		return &silentExitError{code: ExitGeneral}
 	}
 	return nil
+}
+
+// needsSharedSidecar reports whether any command runs on the shared target. A
+// parallel command runs on a pool of its own, so the shared sidecar is needed
+// only for a command that is neither reused nor parallel.
+func needsSharedSidecar(commands []config.Command, reused map[string]bool) bool {
+	for _, c := range commands {
+		if !reused[c.Name] && c.Parallelism < 2 {
+			return true
+		}
+	}
+	return false
 }
 
 // signoffInterrupted reports that Ctrl-C stopped signoff and returns the error
@@ -299,7 +313,8 @@ func shortKey(key string) string {
 type signoffTarget struct {
 	exec signoff.ExecFunc
 	// runShards runs a parallel command's shards: in turn locally, at once on
-	// the command's own pool otherwise.
+	// the command's own pool otherwise. On sidecars it is set even when the
+	// shared sidecar is not prepared, which is then left without exec.
 	runShards func(ctx context.Context, c config.Command) []signoff.Shard
 	// dir is the directory the commands run in.
 	dir string
@@ -346,10 +361,17 @@ func localSignoffTarget(checkout string, streams iostream.Streams) signoffTarget
 	return t
 }
 
-// sidecarSignoffTarget runs the commands on a sidecar that checkout is synced
-// to. dir is the real project, which names the sidecar and keys its state.
-func sidecarSignoffTarget(ctx context.Context, client *circleci.Client, rc config.ResolvedConfig, orgID, dir, checkout string, statusFn iostream.StatusFunc, streams, outputStreams iostream.Streams) (signoffTarget, error) {
+// sidecarSignoffTarget runs the commands on sidecars that checkout is synced
+// to. dir is the real project, which names the sidecars and keys their state.
+// The shared sidecar, the one every command that is not parallel runs on, is
+// prepared only when needShared; a parallel command's shards run on the
+// command's own pool in any case (see sidecarShardRunner).
+func sidecarSignoffTarget(ctx context.Context, client *circleci.Client, rc config.ResolvedConfig, orgID, dir, checkout string, needShared bool, statusFn iostream.StatusFunc, streams, outputStreams iostream.Streams) (signoffTarget, error) {
 	reapAbandonedSidecars(ctx, client, dir, statusFn, streams)
+	runShards := sidecarShardRunner(client, rc, orgID, dir, checkout, statusFn, outputStreams)
+	if !needShared {
+		return signoffTarget{runShards: runShards, finish: func() {}, release: func() {}}, nil
+	}
 	activeSidecar, _ := sidecar.LoadActive(ctx)
 
 	// The checkout is what is synced to the sidecar and what the commands run in:
@@ -375,8 +397,9 @@ func sidecarSignoffTarget(ctx context.Context, client *circleci.Client, rc confi
 		return signoffTarget{}, unreachableSidecar(entry.ID, "signoff", err)
 	}
 	return signoffTarget{
-		exec: execFn,
-		dir:  dest,
+		exec:      execFn,
+		runShards: runShards,
+		dir:       dest,
 		finish: func() {
 			if err := saveActivePoolState(ctx, pool, opts.orgID); err != nil {
 				statusFn(iostream.LevelWarn, fmt.Sprintf("could not save active sidecar: %v", err))
@@ -384,6 +407,85 @@ func sidecarSignoffTarget(ctx context.Context, client *circleci.Client, rc confi
 		},
 		release: func() { pool.Release(entry) },
 	}, nil
+}
+
+// sidecarShardRunner runs a parallel command's shards at once, one per
+// sidecar, on the command's own pool: the one chunk validate runs it on, synced
+// here to checkout. dir is the real project, which keys the pool's state.
+func sidecarShardRunner(client *circleci.Client, rc config.ResolvedConfig, orgID, dir, checkout string, statusFn iostream.StatusFunc, outputStreams iostream.Streams) func(context.Context, config.Command) []signoff.Shard {
+	return func(ctx context.Context, c config.Command) []signoff.Shard {
+		total := c.Parallelism
+		shards := make([]signoff.Shard, total)
+		unknown := func(err error) []signoff.Shard {
+			for i := range shards {
+				shards[i].Err = err
+			}
+			return shards
+		}
+		statusFn(iostream.LevelInfo, fmt.Sprintf("%s: preparing a pool of %d sidecars", c.Name, total))
+		active, _ := sidecar.LoadActive(ctx)
+		pool, err := sidecar.NewPool(ctx, client, sidecar.PoolOptions{
+			Size:     total,
+			Name:     parallelPoolName(c.Name),
+			OrgID:    orgID,
+			Image:    resolveImage(c.Name, configOrEmpty(dir)),
+			WorkDir:  checkout,
+			StateDir: dir,
+			RepoPath: validationRepoPath("", active),
+		}, func(level iostream.Level, message string) { statusFn(level, c.Name+": "+message) })
+		if err != nil {
+			if authErr := notAuthorized("create sidecars", rc.CircleCITokenSource, err); authErr != nil {
+				return unknown(authErr)
+			}
+			return unknown(fmt.Errorf("%s: prepare its sidecar pool: %w", c.Name, err))
+		}
+		defer closePool(ctx, pool, false, statusFn)
+
+		runs := make([]config.Command, total)
+		for i := range runs {
+			runs[i] = c
+			runs[i].Name = parallelRunLabel(c.Name, i, total)
+		}
+		// Each index is written by the one job that runs it, and read after
+		// RunDistributed has waited for every worker.
+		ran := make([]bool, total)
+		res := validate.RunDistributed(ctx, runs, validate.DistributedRunOptions[*sidecar.PoolEntry]{
+			Parallelism: total,
+			Acquire:     pool.Acquire,
+			Release:     pool.Release,
+			WorkerName:  func(entry *sidecar.PoolEntry) string { return "sidecar " + entry.ID },
+			Run: func(ctx context.Context, entry *sidecar.PoolEntry, index int, run config.Command, _ iostream.StatusFunc, streams iostream.Streams) validate.DistributedJobResult {
+				ran[index] = true
+				target := sidecar.Target{Client: entry.Client, SidecarID: entry.ID, Workdir: entry.RepoPath}
+				execFn, dest, err := target.ReadyExecRunner(ctx, checkout, remoteExecEnv(rc.CircleCIToken, nil), streams)
+				if err != nil {
+					var workspaceErr *sidecar.WorkspaceNotFoundError
+					if errors.As(err, &workspaceErr) {
+						shards[index].Err = missingWorkspace(entry.ID, entry.RepoPath, run.Name, err)
+					} else {
+						shards[index].Err = unreachableSidecar(entry.ID, run.Name, err)
+					}
+					return validate.DistributedJobResult{}
+				}
+				shards[index] = signoff.RunShard(ctx, execFn, dest, c, index)
+				return validate.DistributedJobResult{}
+			},
+			Status:  statusFn,
+			Streams: outputStreams,
+		})
+		renderDistributedOutput(res.Output, outputStreams)
+		for i := range shards {
+			if ran[i] {
+				continue
+			}
+			cause := res.Err
+			if cause == nil {
+				cause = errors.New("no sidecar was available")
+			}
+			shards[i].Err = fmt.Errorf("%s did not run: %w", parallelRunLabel(c.Name, i, total), cause)
+		}
+		return shards
+	}
 }
 
 // signoffOrgError rewrites the org picker's suggestions that name --org-id,

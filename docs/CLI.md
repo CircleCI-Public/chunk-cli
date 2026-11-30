@@ -222,7 +222,8 @@ chunk
   delays its run: another sidecar of the pool takes it, with its index.
   With `--sidecar-id`, `--local` or `local: true`, the N runs happen one after
   another, on that sidecar or in the local tree, each with its own
-  `CIRCLE_PARALLEL_INDEX`.
+  `CIRCLE_PARALLEL_INDEX`. `chunk signoff` runs the command on the same pool;
+  see its bullets below.
 - **Snapshot selection.** When a sidecar has to be created and no
   `validation.sidecarImage` is recorded (project-level or per-command), `chunk`
   picks one of the org's snapshots instead of booting the bare default image.
@@ -754,6 +755,13 @@ chunk
   They run in the snapshot's checkout instead of on a sidecar, and are posted
   under the same key, so a sidecar signoff reuses a local one's runs and the
   other way round. Any other value runs them on the sidecar.
+- **`chunk signoff` runs a command with `"parallelism": N` as N shards and
+  posts one check run for them.** Each shard has `CIRCLE_PARALLEL_INDEX` and
+  `CIRCLE_PARALLEL_TOTAL`, as in `chunk validate`. On sidecars the shards run at
+  once on the command's own pool, the one `chunk validate` uses; with
+  `CHUNK_SIGNOFF_LOCAL=1` they run one after another in the snapshot checkout.
+  The command's run is `succeeded` only if every shard exited 0, `timed_out` if
+  any timed out, else `failed`; a shard whose result is unknown posts nothing.
 - **`chunk signoff` posts only what it knows.** A result it cannot know, from an
   exec error or Ctrl-C, is not posted, and a failed post fails `signoff`.
 - **`chunk signoff` runs only where a repository turns it on.** Without
