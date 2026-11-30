@@ -171,11 +171,12 @@ func runSignoff(cmd *cobra.Command, force bool, rawFlowID string, flowIDSet bool
 
 	streams.Printf("signing off %s%s\n", shortKey(key), target.header)
 	res, runErr := signoff.Run(ctx, signoff.Options{
-		Commands: commands,
-		Reused:   reused,
-		Key:      key,
-		Exec:     target.exec,
-		Dir:      target.dir,
+		Commands:  commands,
+		Reused:    reused,
+		Key:       key,
+		Exec:      target.exec,
+		RunShards: target.runShards,
+		Dir:       target.dir,
 		Post: func(ctx context.Context, run circleci.CheckRun) error {
 			run.OrgID, run.Repo, run.FlowID, run.CommitSHA = orgID, repo, flowID, commit
 			_, err := client.CreateCheckRun(ctx, run)
@@ -297,6 +298,9 @@ func shortKey(key string) string {
 // signoffTarget is where signoff's commands run.
 type signoffTarget struct {
 	exec signoff.ExecFunc
+	// runShards runs a parallel command's shards: in turn locally, at once on
+	// the command's own pool otherwise.
+	runShards func(ctx context.Context, c config.Command) []signoff.Shard
 	// dir is the directory the commands run in.
 	dir string
 	// header ends the line that says what is being signed off.
@@ -307,7 +311,7 @@ type signoffTarget struct {
 
 // localSignoffTarget runs the commands on this machine, in checkout.
 func localSignoffTarget(checkout string, streams iostream.Streams) signoffTarget {
-	return signoffTarget{
+	t := signoffTarget{
 		exec: func(ctx context.Context, script string) (string, string, int, error) {
 			cmd := exec.CommandContext(ctx, "sh", "-c", script)
 			cmd.Stdout = streams.Out
@@ -326,6 +330,20 @@ func localSignoffTarget(checkout string, streams iostream.Streams) signoffTarget
 		finish:  func() {},
 		release: func() {},
 	}
+	// One after another: every shard runs in the same checkout, so two at
+	// once would race on its files. A cancelled ctx skips the rest.
+	t.runShards = func(ctx context.Context, c config.Command) []signoff.Shard {
+		shards := make([]signoff.Shard, c.Parallelism)
+		for i := range shards {
+			if err := ctx.Err(); err != nil {
+				shards[i].Err = err
+				continue
+			}
+			shards[i] = signoff.RunShard(ctx, t.exec, checkout, c, i)
+		}
+		return shards
+	}
+	return t
 }
 
 // sidecarSignoffTarget runs the commands on a sidecar that checkout is synced
