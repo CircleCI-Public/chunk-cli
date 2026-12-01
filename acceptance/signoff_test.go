@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -404,6 +405,134 @@ func TestSignoff(t *testing.T) {
 		runs := p.cci.CheckRuns()
 		assert.Assert(t, cmp.Len(runs, 1)) // gate: runs[0] below
 		assert.Check(t, cmp.Equal(runs[0].Outcome, "timed_out"))
+	})
+
+	t.Run("runs a parallel command's shards at once on its own pool", func(t *testing.T) {
+		t.Parallel()
+		p := newSignoffProject(t)
+		p.setCommands(t, `[{"name":"lint","run":"test -f tracked.txt","remote":true},{"name":"test","run":"test \"$CIRCLE_PARALLEL_TOTAL\" = 2","remote":true,"parallelism":2,"sidecarImage":"test-image"}]`)
+
+		result := p.signoff(t)
+
+		assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+		// test's pool is made from test's own sidecarImage.
+		var poolImages []string
+		for _, r := range filterByPath(p.cci.Recorder.AllRequests(), "/api/v3/sidecar/instances") {
+			var body struct {
+				Data struct {
+					Attributes struct {
+						Name  string `json:"name"`
+						Image string `json:"image"`
+					} `json:"attributes"`
+				} `json:"data"`
+			}
+			if r.Method != http.MethodPost || json.Unmarshal(r.Body, &body) != nil {
+				continue
+			}
+			if strings.HasPrefix(body.Data.Attributes.Name, "validate-test-9f86d081-") {
+				poolImages = append(poolImages, body.Data.Attributes.Image)
+			}
+		}
+		assert.Assert(t, len(poolImages) > 0, "no sidecar made for test's pool") // gate: poolImages[0] below
+		assert.Check(t, cmp.Equal(poolImages[0], "test-image"))
+		runs := p.cci.CheckRuns()
+		assert.Assert(t, cmp.Len(runs, 2)) // gate: runs[0..1] below
+		assert.Check(t, cmp.Equal(runs[0].Name, "lint"))
+		assert.Check(t, cmp.Equal(runs[1].Name, "test"))
+		assert.Check(t, cmp.Equal(runs[1].Outcome, "succeeded"))
+		var indexes []string
+		for _, script := range p.cci.ExecScripts() {
+			if _, rest, ok := strings.Cut(script, "export CIRCLE_PARALLEL_TOTAL=2 CIRCLE_PARALLEL_INDEX="); ok {
+				indexes = append(indexes, rest[:1])
+			}
+		}
+		slices.Sort(indexes)
+		assert.Check(t, cmp.DeepEqual(indexes, []string{"0", "1"}))
+		created := createdNamesWithPrefix(p.cci.Recorder.AllRequests(), "validate-test-9f86d081-")
+		assert.Assert(t, len(created) > 0, "no sidecar made for test's pool") // gate: created[0] below
+		assert.Check(t, cmp.Equal(created[0], "validate-test-9f86d081-0"))
+		assert.Check(t, cmp.Contains(result.Stderr, "test: preparing a pool of 2 sidecars"))
+		assert.Check(t, cmp.Regexp(`(?m)^  test \[2/2\] +succeeded`, result.Stdout))
+	})
+
+	t.Run("only parallel commands boot no shared sidecar", func(t *testing.T) {
+		t.Parallel()
+		p := newSignoffProject(t)
+		p.setCommands(t, `[{"name":"test","run":"exit $CIRCLE_PARALLEL_INDEX","remote":true,"parallelism":2}]`)
+
+		result := p.signoff(t)
+
+		assert.Check(t, result.ExitCode != 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+		runs := p.cci.CheckRuns()
+		assert.Assert(t, cmp.Len(runs, 1)) // gate: runs[0] below
+		assert.Check(t, cmp.Equal(runs[0].Outcome, "failed"))
+		names := createdNamesWithPrefix(p.cci.Recorder.AllRequests(), "")
+		assert.Assert(t, len(names) > 0, "no sidecar made")
+		for _, name := range names {
+			assert.Check(t, strings.HasPrefix(name, "validate-test-9f86d081-"), "unexpected sidecar %s", name)
+		}
+	})
+
+	t.Run("a reused non-parallel command boots no shared sidecar", func(t *testing.T) {
+		t.Parallel()
+		p := newSignoffProject(t)
+		p.setCommands(t, `[{"name":"lint","run":"true","remote":true},{"name":"test","run":"exit $CIRCLE_PARALLEL_INDEX","remote":true,"parallelism":2}]`)
+		// The first signoff runs locally, so it makes no sidecar: lint succeeds
+		// and is reused below, test fails and runs again.
+		p.env.Extra[signoffLocalEnv] = "1"
+		first := p.signoff(t)
+		delete(p.env.Extra, signoffLocalEnv)
+		assert.Check(t, first.ExitCode != 0, "stdout: %s\nstderr: %s", first.Stdout, first.Stderr)
+
+		result := p.signoff(t)
+
+		assert.Check(t, result.ExitCode != 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+		assert.Check(t, cmp.Regexp(`lint +succeeded +earlier run`, result.Stdout))
+		names := createdNamesWithPrefix(p.cci.Recorder.AllRequests(), "")
+		assert.Assert(t, len(names) > 0, "no sidecar made")
+		for _, name := range names {
+			assert.Check(t, strings.HasPrefix(name, "validate-test-9f86d081-"), "unexpected sidecar %s", name)
+		}
+	})
+
+	t.Run("a pool sidecar that does not come up only delays its shard", func(t *testing.T) {
+		t.Parallel()
+		p := newSignoffProject(t)
+		// The fake fails every sidecar create after the second, so one of the
+		// pool's two sidecars never comes up; both shards must still run and
+		// the signoff must post one succeeded check run for test.
+		p.cci.CreateErrorAfter = 2
+		p.setCommands(t, `[{"name":"test","run":"test \"$CIRCLE_PARALLEL_TOTAL\" = 2","remote":true,"parallelism":2}]`)
+
+		result := p.signoff(t)
+
+		assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+		var indexes []string
+		for _, script := range p.cci.ExecScripts() {
+			if _, rest, ok := strings.Cut(script, "export CIRCLE_PARALLEL_TOTAL=2 CIRCLE_PARALLEL_INDEX="); ok {
+				indexes = append(indexes, rest[:1])
+			}
+		}
+		slices.Sort(indexes)
+		assert.Check(t, cmp.DeepEqual(indexes, []string{"0", "1"}))
+		runs := p.cci.CheckRuns()
+		assert.Assert(t, cmp.Len(runs, 1)) // gate: runs[0] below
+		assert.Check(t, cmp.Equal(runs[0].Name, "test"))
+		assert.Check(t, cmp.Equal(runs[0].Outcome, "succeeded"))
+	})
+
+	t.Run("a parallel command whose pool cannot be built posts nothing", func(t *testing.T) {
+		t.Parallel()
+		p := newSignoffProject(t)
+		p.cci.CreateStatusCode = http.StatusInternalServerError
+		p.setCommands(t, `[{"name":"test","run":"true","remote":true,"parallelism":2}]`)
+
+		result := p.signoff(t)
+
+		assert.Check(t, result.ExitCode != 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+		assert.Check(t, cmp.Len(p.cci.CheckRuns(), 0))
+		assert.Check(t, cmp.Contains(result.Stderr, "create sidecar"))
+		assert.Check(t, cmp.Contains(result.Stdout, "not signed off: 0 of 1 passed"))
 	})
 
 	t.Run("nothing to do is a no-op", func(t *testing.T) {
@@ -1098,6 +1227,125 @@ func TestSignoff(t *testing.T) {
 		execScripts := p.cci.ExecScripts()
 		assert.Check(t, cmp.Len(execScripts, 0), "ran on the sidecar")
 		assert.Check(t, cmp.Contains(result.Stdout, "locally"))
+	})
+
+	t.Run("local mode runs a parallel command's shards in turn and posts one run", func(t *testing.T) {
+		t.Parallel()
+		p := newLocalSignoffProject(t)
+		// The caller's index is overridden by each shard's own.
+		p.env.Extra["CIRCLE_PARALLEL_INDEX"] = "9"
+		shards := filepath.Join(t.TempDir(), "shards")
+		p.setCommands(t, `[{"name":"test","run":"echo $CIRCLE_PARALLEL_INDEX/$CIRCLE_PARALLEL_TOTAL >> `+shards+`","remote":true,"parallelism":3}]`)
+
+		result := p.signoff(t)
+
+		assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+		got, err := os.ReadFile(shards)
+		assert.NilError(t, err)
+		assert.Check(t, cmp.Equal(string(got), "0/3\n1/3\n2/3\n"))
+		runs := p.cci.CheckRuns()
+		assert.Assert(t, cmp.Len(runs, 1)) // gate: runs[0] below
+		assert.Check(t, cmp.Equal(runs[0].Name, "test"))
+		assert.Check(t, cmp.Equal(runs[0].Outcome, "succeeded"))
+		assert.Check(t, cmp.Regexp(`(?m)^  test \[1/3\] +succeeded`, result.Stdout))
+		assert.Check(t, cmp.Regexp(`(?m)^  test \[3/3\] +succeeded`, result.Stdout))
+		assert.Check(t, cmp.Regexp(`(?m)^  test +succeeded`, result.Stdout))
+		assert.Check(t, cmp.Contains(result.Stdout, "signed off 1 of 1"))
+
+		again := p.signoff(t)
+
+		assert.Equal(t, again.ExitCode, 0, "stdout: %s\nstderr: %s", again.Stdout, again.Stderr)
+		assert.Check(t, cmp.Regexp(`test +succeeded +earlier run`, again.Stdout))
+		gotAgain, err := os.ReadFile(shards)
+		assert.NilError(t, err)
+		assert.Check(t, cmp.Equal(string(gotAgain), "0/3\n1/3\n2/3\n"), "a shard ran again")
+		assert.Check(t, cmp.Len(p.cci.CheckRuns(), 1))
+	})
+
+	t.Run("local mode posts one outcome for a parallel command's shards", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name, run string
+			timeout   int
+			want      string
+		}{
+			{
+				name: "a failing shard fails it",
+				run:  `exit $CIRCLE_PARALLEL_INDEX`,
+				want: "failed",
+			},
+			{
+				// Shard 0 fails, shard 1 passes its timeout: timed_out wins.
+				name:    "a shard past its timeout times it out",
+				run:     `if [ $CIRCLE_PARALLEL_INDEX = 1 ]; then sleep 5; fi; exit 1`,
+				timeout: 1,
+				want:    "timed_out",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				p := newLocalSignoffProject(t)
+				shards := filepath.Join(t.TempDir(), "shards")
+				p.setCommands(t, `[{"name":"test","run":"echo $CIRCLE_PARALLEL_INDEX >> `+shards+`; `+tc.run+`","remote":true,"parallelism":2,"timeout":`+strconv.Itoa(tc.timeout)+`}]`)
+
+				result := p.signoff(t)
+
+				assert.Check(t, result.ExitCode != 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+				assert.Check(t, cmp.Contains(result.Stdout, "not signed off: 0 of 1 passed"))
+				got, err := os.ReadFile(shards)
+				assert.NilError(t, err)
+				assert.Check(t, cmp.Equal(string(got), "0\n1\n"), "every shard runs to its end")
+				runs := p.cci.CheckRuns()
+				assert.Assert(t, cmp.Len(runs, 1)) // gate: runs[0] below
+				assert.Check(t, cmp.Equal(runs[0].Name, "test"))
+				assert.Check(t, cmp.Equal(runs[0].Outcome, tc.want))
+			})
+		}
+	})
+
+	t.Run("local mode Ctrl-C skips the shards not yet started", func(t *testing.T) {
+		t.Parallel()
+		p := newLocalSignoffProject(t)
+		shards := filepath.Join(t.TempDir(), "shards")
+		p.setCommands(t, `[{"name":"test","run":"echo $CIRCLE_PARALLEL_INDEX >> `+shards+`; if [ $CIRCLE_PARALLEL_INDEX = 0 ]; then exec sleep 30; fi","remote":true,"parallelism":2}]`)
+
+		cmd := exec.Command(binary.Path(), "--insecure-storage", "signoff")
+		cmd.Dir = p.workDir
+		cmd.Env = p.env.Environ()
+		var stdout, stderr strings.Builder
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		err := cmd.Start()
+		assert.NilError(t, err)
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		t.Cleanup(func() { _ = cmd.Process.Kill() })
+
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			if got, _ := os.ReadFile(shards); string(got) == "0\n" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("shard 0 never started\nstdout: %s\nstderr: %s", stdout.String(), stderr.String())
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		err = cmd.Process.Signal(syscall.SIGINT)
+		assert.NilError(t, err)
+
+		select {
+		case err := <-done:
+			assert.Check(t, err != nil, "signoff exited 0 after Ctrl-C")
+		case <-time.After(20 * time.Second):
+			t.Fatalf("signoff did not exit after Ctrl-C\nstdout: %s\nstderr: %s", stdout.String(), stderr.String())
+		}
+		got, err := os.ReadFile(shards)
+		assert.NilError(t, err)
+		assert.Check(t, cmp.Equal(string(got), "0\n"), "shard 1 ran after Ctrl-C")
+		assert.Check(t, cmp.Len(p.cci.CheckRuns(), 0))
+		paths := worktrees(t, p.workDir)
+		assert.Check(t, cmp.Len(paths, 1), "worktrees: %v", paths)
 	})
 
 	t.Run("local mode leaves gitignored files out", func(t *testing.T) {
