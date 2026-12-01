@@ -219,6 +219,7 @@ tasks:
           fi
         else
           LATEST=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
             | sort -t. -k1,1V -k2,2n -k3,3n \
             | tail -1)
           if [ -z "$LATEST" ]; then

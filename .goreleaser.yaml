@@ -217,6 +217,8 @@ snapcrafts:
 # Homebrew formula (stable)
 brews:
   - name: chunk
+    # A prerelease (vX.Y.Z-rc.N) leaves the stable formula on the last release.
+    skip_upload: auto
     repository:
       owner: CircleCI-Public
       name: homebrew-circleci
