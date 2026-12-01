@@ -89,7 +89,7 @@ install_cli() {
 	fi
 	info "Installing Chunk CLI ${BOLD}v${VERSION}${RESET} (${OS}/${ARCH})"
 
-	ARCHIVE="chunk_${OS}_${ARCH}.tar.gz"
+	ARCHIVE="chunk-cli_${OS}_${ARCH}.tar.gz"
 	CHECKSUMS="checksums.txt"
 	DL_BASE="${GITHUB_BASE_URL}/releases/download/v${VERSION}"
 
