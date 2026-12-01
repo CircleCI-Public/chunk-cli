@@ -58,6 +58,10 @@ jobs:
       - attach_workspace:
           at: /tmp
       - run:
+          name: Skip a prerelease, which does not update the Homebrew formula
+          command: |
+            if grep -q -- - /tmp/chunk-release-tag; then circleci-agent step halt; fi
+      - run:
           name: Install chunk via Homebrew
           command: |
             brew update
@@ -77,6 +81,10 @@ jobs:
     steps:
       - attach_workspace:
           at: /tmp
+      - run:
+          name: Skip a prerelease, which does not update the Homebrew formula
+          command: |
+            if grep -q -- - /tmp/chunk-release-tag; then circleci-agent step halt; fi
       - run:
           name: Install chunk via Homebrew
           command: |
