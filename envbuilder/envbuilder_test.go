@@ -1037,6 +1037,86 @@ func TestFetchLatestImageVersionWithMajorMinorConstraint(t *testing.T) {
 	assert.Equal(t, got, "1.23.5")
 }
 
+func TestFetchPreviousMinorImageVersion(t *testing.T) {
+	newClient := func(tags ...string) *hc.Client {
+		return newFakeDockerHubClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			resp := dockerHubTagsResponse{}
+			for _, tag := range tags {
+				resp.Results = append(resp.Results, struct {
+					Name string `json:"name"`
+				}{tag})
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(resp)
+		}))
+	}
+
+	t.Run("minor before the newest", func(t *testing.T) {
+		client := newClient("3.15.2", "3.15.0", "3.14.4", "3.14.3", "3.13.9")
+		got, err := fetchPreviousMinorImageVersion(context.Background(), client, "cimg/python")
+		assert.NilError(t, err)
+		assert.Check(t, cmp.Equal(got, "3.14.4"))
+	})
+
+	t.Run("newest is a .0 minor", func(t *testing.T) {
+		client := newClient("4.0.1", "3.15.2")
+		got, err := fetchPreviousMinorImageVersion(context.Background(), client, "cimg/python")
+		assert.NilError(t, err)
+		assert.Check(t, cmp.Equal(got, "4.0.1"))
+	})
+}
+
+func TestDetectPythonVersion(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		content   string
+		wantMajor int
+		wantMinor int
+	}{
+		{
+			name:      "major.minor",
+			content:   "3.12\n",
+			wantMajor: 3,
+			wantMinor: 12,
+		},
+		{
+			name:      "full version",
+			content:   "3.11.9\n",
+			wantMajor: 3,
+			wantMinor: 11,
+		},
+		{
+			name:      "comment first",
+			content:   "# pinned\n3.13\n",
+			wantMajor: 3,
+			wantMinor: 13,
+		},
+		{
+			name:    "not cpython",
+			content: "pypy3.10\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeFile(t, dir, ".python-version", tt.content)
+			major, minor := detectPythonVersion(dir)
+			assert.Check(t, cmp.Equal(major, tt.wantMajor))
+			assert.Check(t, cmp.Equal(minor, tt.wantMinor))
+		})
+	}
+
+	t.Run("no file", func(t *testing.T) {
+		t.Parallel()
+		major, minor := detectPythonVersion(t.TempDir())
+		assert.Check(t, cmp.Equal(major, 0))
+		assert.Check(t, cmp.Equal(minor, 0))
+	})
+}
+
 func TestRustMemberRequiresNightly(t *testing.T) {
 	t.Parallel()
 
