@@ -253,9 +253,31 @@ func fetchLatestImageVersionWithMajorMinorConstraint(ctx context.Context, client
 	if err != nil {
 		return "", err
 	}
+	return highestVersionUpTo(allTags, maxMajor, maxMinor), nil
+}
 
+// fetchPreviousMinorImageVersion returns the highest version tag of the minor
+// release before the newest one, e.g. 3.14.x when 3.15.x is the newest.
+func fetchPreviousMinorImageVersion(ctx context.Context, client *hc.Client, image string) (string, error) {
+	allTags, err := fetchAllImageVersions(ctx, client, image)
+	if err != nil {
+		return "", err
+	}
+	newest := highestVersion(allTags)
+	m := versionTagRe.FindStringSubmatch(newest)
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	if minor == 0 {
+		return newest, nil
+	}
+	return highestVersionUpTo(allTags, major, minor-1), nil
+}
+
+// highestVersionUpTo returns the highest tag whose major.minor is no greater
+// than maxMajor.maxMinor, or the highest tag overall when none is.
+func highestVersionUpTo(tags []string, maxMajor, maxMinor int) string {
 	var filtered []string
-	for _, tag := range allTags {
+	for _, tag := range tags {
 		parts := strings.Split(tag, ".")
 		if len(parts) >= 2 {
 			major, err1 := strconv.Atoi(parts[0])
@@ -269,10 +291,10 @@ func fetchLatestImageVersionWithMajorMinorConstraint(ctx context.Context, client
 	}
 
 	if len(filtered) == 0 {
-		return highestVersion(allTags), nil
+		return highestVersion(tags)
 	}
 
-	return highestVersion(filtered), nil
+	return highestVersion(filtered)
 }
 
 // fetchElixirOTPImageVersion returns the highest Elixir Docker image tag of the
@@ -1936,6 +1958,28 @@ func detectGoVersion(dir string) (int, int) {
 	return maj, minorVer
 }
 
+// detectPythonVersion returns the major.minor pinned in .python-version, or
+// 0, 0 when there is no pin.
+func detectPythonVersion(dir string) (int, int) {
+	data, err := os.ReadFile(filepath.Join(dir, ".python-version"))
+	if err != nil {
+		return 0, 0
+	}
+
+	m := regexp.MustCompile(`(?m)^\s*(\d+)\.(\d+)`).FindStringSubmatch(string(data))
+	if m == nil {
+		return 0, 0
+	}
+
+	maj, err1 := strconv.Atoi(m[1])
+	minorVer, err2 := strconv.Atoi(m[2])
+	if err1 != nil || err2 != nil {
+		return 0, 0
+	}
+
+	return maj, minorVer
+}
+
 // detectJavaMaxVersion reads pom.xml and tries to find any Java version constraints.
 func detectJavaMaxVersion(dir string) int {
 	pomPath := filepath.Join(dir, "pom.xml")
@@ -2569,10 +2613,16 @@ func detectImageVersion(ctx context.Context, client *hc.Client, dir, stack, imag
 		}
 
 	case stackPython:
+		if major, minor := detectPythonVersion(dir); major > 0 {
+			return fetchLatestImageVersionWithMajorMinorConstraint(ctx, client, image, major, minor)
+		}
 		// uvloop is incompatible with Python 3.14+; cap at 3.13 when it's present.
 		if strings.Contains(install, "uvloop") {
 			return fetchLatestImageVersionWithMajorMinorConstraint(ctx, client, image, 3, 13)
 		}
+		// A new Python minor often lacks wheels for common dependencies, so
+		// builds on it compile them from source and fail. Use the minor before.
+		return fetchPreviousMinorImageVersion(ctx, client, image)
 
 	case stackDotNet:
 		// .NET SDK images live on MCR, not Docker Hub, so we resolve the version
