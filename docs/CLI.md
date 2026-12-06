@@ -317,6 +317,10 @@ chunk
   `--json`, in CI (`CI` set), and when stdout or stderr is not a terminal (a
   log file, a pipe), so none of those changes anything already being parsed.
   Chunk never opens `ui` for you.
+- **`chunk ui` and `chunk factory plan` use the terminal's own colours.** Every
+  colour they draw is one of the terminal's 16 ANSI colours, picked separately
+  for light and dark backgrounds, so they follow the user's terminal theme.
+  Markdown, code highlighting included, uses the same colours.
 - **`factory plan` creates a plan in factory and hands it to one of your
   factory workers, then follows it, approves it and watches it build.** It
   opens a flow screen. A one-row

@@ -109,7 +109,7 @@ func (m Model) styled(b block, st *planStats, w int) ([]string, bool) {
 	level, text := heading(b)
 	switch level {
 	case 1:
-		return []string{lipgloss.NewStyle().Bold(true).Foreground(m.hue("#1f2328", "#ffffff")).Render(text)}, true
+		return []string{lipgloss.NewStyle().Bold(true).Render(text)}, true
 	case 2:
 		name := sectionNumRe.ReplaceAllString(text, "")
 		st.section = strings.ToLower(name)
@@ -175,7 +175,7 @@ func Lines(s Structure, width int, dark bool) []string {
 // what is coming, in place of an empty box.
 func (m Model) skeleton(w int) string {
 	bar := func(n int) string {
-		return m.style(m.hue("#d0d7de", "#1d2330")).Render(strings.Repeat("█", min(n, w)))
+		return m.style(m.hue("8", "8")).Render(strings.Repeat("█", min(n, w)))
 	}
 	rows := []string{
 		bar(34), "",
@@ -237,7 +237,7 @@ func (m Model) wrapped(s string, w int) []string {
 // codeCard is code set on a ground of its own, with the language, if given,
 // in the top corner.
 func (m Model) codeCard(lang string, code []string, w int) []string {
-	fg := lipgloss.NewStyle().Foreground(m.hue("#24292f", "#c9d1d9"))
+	fg := lipgloss.NewStyle()
 	head := ""
 	if lang != "" {
 		head = m.style(m.faint()).Render(lang)

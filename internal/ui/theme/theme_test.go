@@ -1,25 +1,58 @@
 package theme
 
 import (
+	"image/color"
+	"reflect"
 	"strings"
 	"testing"
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 )
 
-func TestNewUsesTheBrandAccent(t *testing.T) {
-	if got := New(true).Brand.GetForeground(); got != Yellow {
-		t.Errorf("dark Brand foreground = %v, want Yellow", got)
-	}
-	if got := New(false).Brand.GetForeground(); got != Navy {
-		t.Errorf("light Brand foreground = %v, want Navy", got)
-	}
-	if got := New(true).Accent.GetBackground(); got != Yellow {
-		t.Errorf("dark Accent background = %v, want Yellow", got)
-	}
-	if got := New(false).Accent.GetBackground(); got != Navy {
-		t.Errorf("light Accent background = %v, want Navy", got)
+func TestNewUsesTheTerminalPalette(t *testing.T) {
+	for _, tc := range []struct {
+		dark                                    bool
+		brand, accentFg, accentBg, muted, field string
+	}{
+		{
+			dark:     false,
+			brand:    "4",
+			accentFg: "15",
+			accentBg: "4",
+			muted:    "8",
+			field:    "7",
+		},
+		{
+			dark:     true,
+			brand:    "3",
+			accentFg: "0",
+			accentBg: "3",
+			muted:    "7",
+			field:    "0",
+		},
+	} {
+		st := New(tc.dark)
+		assert.Check(t, cmp.Equal(st.Brand.GetForeground(), lipgloss.Color(tc.brand)), "dark=%v Brand", tc.dark)
+		assert.Check(t, cmp.Equal(st.Accent.GetForeground(), lipgloss.Color(tc.accentFg)), "dark=%v Accent fg", tc.dark)
+		assert.Check(t, cmp.Equal(st.Accent.GetBackground(), lipgloss.Color(tc.accentBg)), "dark=%v Accent bg", tc.dark)
+		assert.Check(t, cmp.Equal(st.Muted.GetForeground(), lipgloss.Color(tc.muted)), "dark=%v Muted", tc.dark)
+		assert.Check(t, cmp.Equal(st.Field.GetBackground(), lipgloss.Color(tc.field)), "dark=%v Field bg", tc.dark)
+		// Every style, whatever its name, uses only ANSI 0-15 or no colour.
+		v := reflect.ValueOf(st)
+		for i := range v.NumField() {
+			s, ok := v.Field(i).Interface().(lipgloss.Style)
+			if !ok {
+				continue
+			}
+			for _, c := range []color.Color{s.GetForeground(), s.GetBackground()} {
+				_, basic := c.(ansi.BasicColor)
+				_, none := c.(lipgloss.NoColor)
+				assert.Check(t, basic || none, "dark=%v %s uses %T %v", tc.dark, v.Type().Field(i).Name, c, c)
+			}
+		}
 	}
 }
 

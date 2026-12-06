@@ -57,12 +57,12 @@ type Styles struct {
 func NewStyles(hasDark bool) Styles {
 	ld := lipgloss.LightDark(hasDark)
 	return Styles{
-		Dim:     lipgloss.NewStyle().Foreground(ld(lipgloss.Color("248"), lipgloss.Color("246"))),
+		Dim:     lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
 		Success: lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
 		Err:     lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
 		Running: lipgloss.NewStyle().Foreground(lipgloss.Color("4")),
-		Muted:   lipgloss.NewStyle().Foreground(ld(lipgloss.Color("252"), lipgloss.Color("250"))),
-		VDim:    lipgloss.NewStyle().Foreground(ld(lipgloss.Color("244"), lipgloss.Color("242"))),
+		Muted:   lipgloss.NewStyle().Foreground(ld(lipgloss.Color("8"), lipgloss.Color("7"))),
+		VDim:    lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
 		Emph:    lipgloss.NewStyle().Bold(true),
 	}
 }

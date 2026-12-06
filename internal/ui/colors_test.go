@@ -1,6 +1,11 @@
 package ui
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+	"gotest.tools/v3/assert"
+)
 
 func TestColorEnabled_disabledReturnsPlain(t *testing.T) {
 	SetColorEnabled(false)
@@ -25,5 +30,16 @@ func TestColorEnabled_enabledWraps(t *testing.T) {
 	got := Green("hello")
 	if got == "hello" {
 		t.Errorf("Green with colors enabled should add styling, got plain")
+	}
+}
+
+func TestStylesUseTheANSIPalette(t *testing.T) {
+	for name, fg := range map[string]any{
+		"HelperStyle": HelperStyle.GetForeground(),
+		"styleDim":    styleDim.GetForeground(),
+		"styleErrDim": styleErrDim.GetForeground(),
+	} {
+		_, ok := fg.(ansi.BasicColor)
+		assert.Check(t, ok, "%s foreground is %T %v, want an ANSI 0-15 colour", name, fg, fg)
 	}
 }

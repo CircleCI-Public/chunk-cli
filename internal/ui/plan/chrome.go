@@ -29,17 +29,17 @@ func (m Model) hue(light, dark string) color.Color {
 // green is a plan that is ready.
 func (m Model) brand() color.Color  { return theme.New(m.dark).Brand.GetForeground() }
 func (m Model) quiet() color.Color  { return theme.New(m.dark).VDim.GetForeground() }
-func (m Model) amber() color.Color  { return m.hue("#9a6700", "#f0c16a") }
-func (m Model) purple() color.Color { return m.hue("#8250df", "#c792ea") }
-func (m Model) green() color.Color  { return m.hue("#1a7f37", "#7ee08a") }
-func (m Model) dim() color.Color    { return m.hue("#57606a", "#8c96a8") }
-func (m Model) faint() color.Color  { return m.hue("#8c959f", "#5f6a7d") }
+func (m Model) amber() color.Color  { return m.hue("3", "3") }
+func (m Model) purple() color.Color { return m.hue("5", "5") }
+func (m Model) green() color.Color  { return m.hue("2", "2") }
+func (m Model) dim() color.Color    { return m.hue("8", "8") }
+func (m Model) faint() color.Color  { return m.hue("8", "8") }
 
 func (m Model) style(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
 
 // pill is text on a tinted ground, for a state.
-func (m Model) pill(fg color.Color, bgLight, bgDark, text string) string {
-	return lipgloss.NewStyle().Foreground(fg).Background(m.hue(bgLight, bgDark)).Padding(0, 1).Render(text)
+func (m Model) pill(fg color.Color, text string) string {
+	return lipgloss.NewStyle().Foreground(fg).Background(m.hue("7", "0")).Padding(0, 1).Render(text)
 }
 
 // narrowBelow is the width under which the panes show one at a time
@@ -55,13 +55,13 @@ func (m Model) header() string {
 	var state string
 	switch {
 	case m.approving:
-		state = m.pill(m.brand(), "#ddf4ff", "#10222a", m.spin.View()+"Approving")
+		state = m.pill(m.brand(), m.spin.View()+"Approving")
 	case m.approvingDesign:
-		state = m.pill(m.brand(), "#ddf4ff", "#10222a", m.spin.View()+"Approving design")
+		state = m.pill(m.brand(), m.spin.View()+"Approving design")
 	case m.creating:
-		state = m.pill(m.purple(), "#fbefff", "#22162b", m.spin.View()+"Creating")
+		state = m.pill(m.purple(), m.spin.View()+"Creating")
 	case m.claiming:
-		state = m.pill(m.purple(), "#fbefff", "#22162b", m.spin.View()+"Claiming")
+		state = m.pill(m.purple(), m.spin.View()+"Claiming")
 	case m.moving != nil:
 		state = m.style(m.dim()).Render("Waiting for factory")
 	case strings.TrimSpace(m.plan) == "":
@@ -72,7 +72,7 @@ func (m Model) header() string {
 		if m.narrow() {
 			text = fmt.Sprintf("● %d %s", n, plural(n, "comment", "comments"))
 		}
-		state = m.pill(m.amber(), "#fff8c5", "#2a2210", text)
+		state = m.pill(m.amber(), text)
 	}
 
 	left := " " + ui.TitleStyle.Render("chunk") + " " + m.style(m.dim()).Render("plan")
@@ -162,7 +162,7 @@ func (m Model) tabs() string {
 	tab := func(on bool, text string) string {
 		s := lipgloss.NewStyle().Padding(0, tabPad)
 		if on {
-			return s.Bold(true).Foreground(m.brand()).Background(m.hue("#ddf4ff", "#16222a")).Render(text)
+			return s.Bold(true).Foreground(m.brand()).Background(m.hue("7", "0")).Render(text)
 		}
 		return s.Foreground(m.dim()).Render(text)
 	}
@@ -300,7 +300,7 @@ func (m Model) barRight() (main, right string) {
 // actions is the bar's main button and the one beside it.
 func (m Model) actions() (main, side string) {
 	button := func(c color.Color, text string) string {
-		return lipgloss.NewStyle().Bold(true).Padding(0, 1).Foreground(m.hue("#ffffff", "#0d1015")).Background(c).Render(text)
+		return lipgloss.NewStyle().Bold(true).Padding(0, 1).Foreground(m.hue("15", "0")).Background(c).Render(text)
 	}
 	queued, open := 0, 0
 	for _, c := range m.comments {

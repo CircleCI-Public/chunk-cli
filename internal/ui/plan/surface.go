@@ -12,9 +12,9 @@ import (
 // background, as chunk ui's do, and what is set apart from a pane (the
 // block the cursor is on, a comment, a code block) sits on a ground of its
 // own, so the screen reads as surfaces and not as text in boxes.
-func (m Model) raised() color.Color { return m.hue("#ddf4ff", "#16222a") }
-func (m Model) note() color.Color   { return m.hue("#fff8c5", "#221e14") }
-func (m Model) sunk() color.Color   { return m.hue("#eaeef2", "#0b0e13") }
+func (m Model) raised() color.Color { return m.hue("7", "0") }
+func (m Model) note() color.Color   { return m.hue("7", "0") }
+func (m Model) sunk() color.Color   { return m.hue("7", "0") }
 
 // bgSeq is the escape sequence that sets c as the background.
 func bgSeq(c color.Color) string {

@@ -10,12 +10,10 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Chunk brand colours. The accent is navy on a light terminal, where yellow
-// would vanish, and yellow on a dark one.
+// Chunk's brand colours.
 var (
 	Yellow = lipgloss.Color("#FFF700")
 	Navy   = lipgloss.Color("#2E3C52")
-	Green  = lipgloss.Color("#00DB73")
 )
 
 // ListWidth is the text width of the list pane on the left of chunk ui's
@@ -51,18 +49,18 @@ type Styles struct {
 func New(dark bool) Styles {
 	ld := lipgloss.LightDark(dark)
 	return Styles{
-		Dim:      lipgloss.NewStyle().Foreground(ld(lipgloss.Color("248"), lipgloss.Color("246"))),
+		Dim:      lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
 		Emphasis: lipgloss.NewStyle().Bold(true),
-		Success:  lipgloss.NewStyle().Foreground(Green),
+		Success:  lipgloss.NewStyle().Foreground(lipgloss.Color("2")),
 		Warning:  lipgloss.NewStyle().Foreground(lipgloss.Color("3")),
 		Running:  lipgloss.NewStyle().Foreground(lipgloss.Color("4")),
-		Brand:    lipgloss.NewStyle().Foreground(ld(Navy, Yellow)),
+		Brand:    lipgloss.NewStyle().Foreground(ld(lipgloss.Color("4"), lipgloss.Color("3"))),
 		Error:    lipgloss.NewStyle().Foreground(lipgloss.Color("1")),
-		Muted:    lipgloss.NewStyle().Foreground(ld(lipgloss.Color("252"), lipgloss.Color("250"))),
-		VDim:     lipgloss.NewStyle().Foreground(ld(lipgloss.Color("244"), lipgloss.Color("242"))),
-		Chip:     lipgloss.NewStyle().Bold(true).Foreground(Navy),
-		Accent:   lipgloss.NewStyle().Bold(true).Foreground(ld(lipgloss.Color("255"), Navy)).Background(ld(Navy, Yellow)),
-		Field:    lipgloss.NewStyle().Background(ld(lipgloss.Color("254"), lipgloss.Color("236"))),
+		Muted:    lipgloss.NewStyle().Foreground(ld(lipgloss.Color("8"), lipgloss.Color("7"))),
+		VDim:     lipgloss.NewStyle().Foreground(lipgloss.Color("8")),
+		Chip:     lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")),
+		Accent:   lipgloss.NewStyle().Bold(true).Foreground(ld(lipgloss.Color("15"), lipgloss.Color("0"))).Background(ld(lipgloss.Color("4"), lipgloss.Color("3"))),
+		Field:    lipgloss.NewStyle().Background(ld(lipgloss.Color("7"), lipgloss.Color("0"))),
 	}
 }
 

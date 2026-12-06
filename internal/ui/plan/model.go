@@ -1809,7 +1809,7 @@ func (m Model) box(name string, focused bool, content string) string {
 	w := m.leftWidth() - borderSize - 2*padX
 	edge := m.quiet()
 	if focused && m.focus == paneOverview && !m.commenting {
-		edge = m.dim()
+		edge = lipgloss.NoColor{}
 	}
 	b := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(edge).
 		Width(w).Render(content)

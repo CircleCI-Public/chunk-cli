@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -266,6 +267,20 @@ func TestNavigation(t *testing.T) {
 			assert.Check(t, cmp.Contains(rows, "retry-jitter"), "rows:\n%s", strings.Join(rows, "\n"))
 			assert.Check(t, cmp.Contains(d.content(), "▶ retry-jitter"))
 		})
+	})
+}
+
+func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
+	nonANSI := regexp.MustCompile(`\x1b\[(?:[0-9]+;)*[34]8;[25];`)
+	synctest.Test(t, func(t *testing.T) {
+		for _, bg := range []color.Color{color.Black, color.White} {
+			d := newDriver(t, fixed(circleci.Flow{ID: "a", Title: "A"}), preview)
+			d.send(tea.WindowSizeMsg{Width: 120, Height: 35})
+			d.load()
+			d.send(tea.BackgroundColorMsg{Color: bg})
+			raw := d.m.Content()
+			assert.Check(t, !nonANSI.MatchString(raw), "bg=%v: a 256-colour or truecolour sequence is drawn: %q", bg, nonANSI.FindString(raw))
+		}
 	})
 }
 

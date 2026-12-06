@@ -31,12 +31,12 @@ var (
 	// TitleStyle is for prompt headings and emphasized labels.
 	TitleStyle = lipgloss.NewStyle().Bold(true)
 	// HelperStyle is for de-emphasized hint text and secondary labels.
-	HelperStyle = lipgloss.NewStyle().Foreground(_ld(lipgloss.Color("252"), lipgloss.Color("250")))
+	HelperStyle = lipgloss.NewStyle().Foreground(_ld(lipgloss.Color("8"), lipgloss.Color("7")))
 	// NoColorStyle is the fallback when color output is disabled.
 	NoColorStyle = lipgloss.NewStyle().Foreground(lipgloss.NoColor{})
 
 	// Internal styles without a direct semantic equivalent.
-	styleDim  = lipgloss.NewStyle().Foreground(_ld(lipgloss.Color("248"), lipgloss.Color("246")))
+	styleDim  = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 	styleTeal = lipgloss.NewStyle().Foreground(lipgloss.Color("6"))
 
 	// Stderr variants share the same colors but are kept separate so per-stream
@@ -45,7 +45,7 @@ var (
 	styleErrWarning  = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
 	styleErrError    = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
 	styleErrEmphasis = lipgloss.NewStyle().Bold(true)
-	styleErrDim      = lipgloss.NewStyle().Foreground(_ld(lipgloss.Color("248"), lipgloss.Color("246")))
+	styleErrDim      = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
 )
 
 func colorSupported() bool {
