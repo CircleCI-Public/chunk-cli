@@ -16,6 +16,13 @@ var (
 	Navy   = lipgloss.Color("#2E3C52")
 )
 
+// Logo is chunk's ASCII-art wordmark.
+const Logo = `       _                 _
+   ___| |__  _   _ _ __ | | __
+  / __| '_ \| | | | '_ \| |/ /
+ | (__| | | | |_| | | | |   <
+  \___|_| |_|\__,_|_| |_|_|\_\`
+
 // ListWidth is the text width of the list pane on the left of chunk ui's
 // tabs, so the panes keep their place when switching between them.
 const ListWidth = 32
@@ -42,6 +49,8 @@ type Styles struct {
 	// Field is the faint ground of a text input, so where to type is easy to
 	// find on the terminal's own background.
 	Field lipgloss.Style
+	// Logo draws Logo in the brand colour.
+	Logo lipgloss.Style
 }
 
 // New returns the styles for a terminal with a dark background, or a light
@@ -61,6 +70,7 @@ func New(dark bool) Styles {
 		Chip:     lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")),
 		Accent:   lipgloss.NewStyle().Bold(true).Foreground(ld(lipgloss.Color("15"), lipgloss.Color("0"))).Background(ld(lipgloss.Color("4"), lipgloss.Color("3"))),
 		Field:    lipgloss.NewStyle().Background(ld(lipgloss.Color("7"), lipgloss.Color("0"))),
+		Logo:     lipgloss.NewStyle().Foreground(ld(Navy, Yellow)),
 	}
 }
 

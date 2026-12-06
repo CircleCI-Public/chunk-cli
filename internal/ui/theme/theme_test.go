@@ -40,9 +40,17 @@ func TestNewUsesTheTerminalPalette(t *testing.T) {
 		assert.Check(t, cmp.Equal(st.Accent.GetBackground(), lipgloss.Color(tc.accentBg)), "dark=%v Accent bg", tc.dark)
 		assert.Check(t, cmp.Equal(st.Muted.GetForeground(), lipgloss.Color(tc.muted)), "dark=%v Muted", tc.dark)
 		assert.Check(t, cmp.Equal(st.Field.GetBackground(), lipgloss.Color(tc.field)), "dark=%v Field bg", tc.dark)
+		wantLogo := Navy
+		if tc.dark {
+			wantLogo = Yellow
+		}
+		assert.Check(t, cmp.Equal(st.Logo.GetForeground(), wantLogo), "dark=%v Logo", tc.dark)
 		// Every style, whatever its name, uses only ANSI 0-15 or no colour.
 		v := reflect.ValueOf(st)
 		for i := range v.NumField() {
+			if v.Type().Field(i).Name == "Logo" {
+				continue
+			}
 			s, ok := v.Field(i).Interface().(lipgloss.Style)
 			if !ok {
 				continue
@@ -131,4 +139,9 @@ func bodyLines(w, n int) []string {
 		lines[i] = strings.Repeat("x", w)
 	}
 	return lines
+}
+
+func TestLogo(t *testing.T) {
+	assert.Check(t, cmp.Equal(lipgloss.Width(Logo), 30))
+	assert.Check(t, cmp.Equal(len(strings.Split(Logo, "\n")), 5))
 }

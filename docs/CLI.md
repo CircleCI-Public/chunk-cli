@@ -321,6 +321,9 @@ chunk
   colour they draw is one of the terminal's 16 ANSI colours, picked separately
   for light and dark backgrounds, so they follow the user's terminal theme.
   Markdown, code highlighting included, uses the same colours.
+  The one exception is the chunk logo in chunk ui's empty preview pane (while
+  flows load, or when there are none), drawn in chunk's brand yellow on dark
+  terminals and navy on light ones.
 - **`factory plan` creates a plan in factory and hands it to one of your
   factory workers, then follows it, approves it and watches it build.** It
   opens a flow screen. A one-row
