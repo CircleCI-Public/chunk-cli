@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 
 	tea "charm.land/bubbletea/v2"
+	glamouransi "charm.land/glamour/v2/ansi"
+	"charm.land/glamour/v2/styles"
 	"github.com/charmbracelet/x/ansi"
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
@@ -543,4 +546,81 @@ func TestClosingTheChatDropsTheSelectionAndTheNote(t *testing.T) {
 
 	assert.Check(t, cmd == nil, "a release after closing copied")
 	assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+}
+
+func TestRenderMarkdownUsesOnlyTheANSIPalette(t *testing.T) {
+	const sample = "# Title\n\n## Section\n\n###### Small\n\nText with `code` and a [link](https://example.com) and ![img](https://example.com/i.png).\n\n---\n\n```go\n// note\nfunc f() string { return \"s\" + 1 }\n```\n"
+	nonANSI := regexp.MustCompile(`\x1b\[(?:[0-9]+;)*[34]8;[25];`)
+	for _, dark := range []bool{true, false} {
+		out := RenderMarkdown(sample, dark, 80)
+		assert.Check(t, !nonANSI.MatchString(out), "dark=%v: %q", dark, nonANSI.FindString(out))
+		assert.Check(t, cmp.Contains(out, "\x1b[34m"), "dark=%v: keyword not ANSI 4", dark)
+		assert.Check(t, cmp.Contains(out, "\x1b[32m"), "dark=%v: string not ANSI 2", dark)
+	}
+}
+
+func TestMarkdownStyleLeavesGlamoursStylesAlone(t *testing.T) {
+	type row struct {
+		name string
+		cfg  *glamouransi.StyleConfig
+		get  func(glamouransi.StyleConfig) *string
+	}
+	var rows []row
+	for _, c := range []struct {
+		name string
+		cfg  *glamouransi.StyleConfig
+	}{
+		{name: "dark", cfg: &styles.DarkStyleConfig},
+		{name: "light", cfg: &styles.LightStyleConfig},
+	} {
+		fields := []struct {
+			name string
+			get  func(glamouransi.StyleConfig) *string
+		}{
+			{
+				name: "Document.Color",
+				get:  func(s glamouransi.StyleConfig) *string { return s.Document.Color },
+			},
+			{
+				name: "Heading.Color",
+				get:  func(s glamouransi.StyleConfig) *string { return s.Heading.Color },
+			},
+			{
+				name: "H1.Color",
+				get:  func(s glamouransi.StyleConfig) *string { return s.H1.Color },
+			},
+			{
+				name: "H1.BackgroundColor",
+				get:  func(s glamouransi.StyleConfig) *string { return s.H1.BackgroundColor },
+			},
+			{
+				name: "Code.Color",
+				get:  func(s glamouransi.StyleConfig) *string { return s.Code.Color },
+			},
+			{
+				name: "Code.BackgroundColor",
+				get:  func(s glamouransi.StyleConfig) *string { return s.Code.BackgroundColor },
+			},
+			{
+				name: "Link.Color",
+				get:  func(s glamouransi.StyleConfig) *string { return s.Link.Color },
+			},
+		}
+		for _, f := range fields {
+			rows = append(rows, row{
+				name: c.name + " " + f.name,
+				cfg:  c.cfg,
+				get:  f.get,
+			})
+		}
+	}
+	want := make([]string, len(rows))
+	for i, r := range rows {
+		want[i] = *r.get(*r.cfg)
+	}
+	markdownStyle(true)
+	markdownStyle(false)
+	for i, r := range rows {
+		assert.Check(t, cmp.Equal(*r.get(*r.cfg), want[i]), r.name)
+	}
 }
