@@ -2052,19 +2052,19 @@ func TestInputBoxesAreBelowThePaneAccent(t *testing.T) {
 		m = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
 		// The title has the keyboard: the pane's own gutter is the accent, the
 		// title's box one step down, dim, and the others' quiet.
-		check(t, m, "Title", m.brand(), m.dim(), fmt.Sprintf("dark=%v title focused", dark))
+		check(t, m, "Title", m.brand(), lipgloss.NoColor{}, fmt.Sprintf("dark=%v title focused", dark))
 		check(t, m, "Factory", m.brand(), m.quiet(), fmt.Sprintf("dark=%v title focused", dark))
 		check(t, m, "Request", m.brand(), m.quiet(), fmt.Sprintf("dark=%v title focused", dark))
 
 		m = drive(t, m, press("tab"))
 		check(t, m, "Title", m.brand(), m.quiet(), fmt.Sprintf("dark=%v factory focused", dark))
-		check(t, m, "Factory", m.brand(), m.dim(), fmt.Sprintf("dark=%v factory focused", dark))
+		check(t, m, "Factory", m.brand(), lipgloss.NoColor{}, fmt.Sprintf("dark=%v factory focused", dark))
 		check(t, m, "Request", m.brand(), m.quiet(), fmt.Sprintf("dark=%v factory focused", dark))
 
 		m = drive(t, m, press("tab"))
 		check(t, m, "Title", m.brand(), m.quiet(), fmt.Sprintf("dark=%v request focused", dark))
 		check(t, m, "Factory", m.brand(), m.quiet(), fmt.Sprintf("dark=%v request focused", dark))
-		check(t, m, "Request", m.brand(), m.dim(), fmt.Sprintf("dark=%v request focused", dark))
+		check(t, m, "Request", m.brand(), lipgloss.NoColor{}, fmt.Sprintf("dark=%v request focused", dark))
 
 		// Tab moves the keyboard to the plan pane: the pane's gutter goes
 		// quiet, and the boxes follow it to quiet too.
@@ -2094,7 +2094,7 @@ func TestInputBoxesSitOnTheTerminalsBackground(t *testing.T) {
 			t.Fatalf("dark=%v: no line with the title box's title: %q", dark, m.Content())
 		}
 		for i := start; i < start+titleBoxRows+inputBoxRows && i < len(lines); i++ {
-			if strings.Contains(lines[i], "\x1b[48;") {
+			if paintsBackground(lines[i]) {
 				t.Errorf("dark=%v: line %d of the input boxes paints a background: %q", dark, i, lines[i])
 			}
 		}
@@ -2157,7 +2157,7 @@ func TestPanesSitOnTheTerminalsBackground(t *testing.T) {
 		m = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
 		lines := strings.Split(m.Content(), "\n")
 		for _, i := range []int{2, len(lines) - 2} {
-			if strings.Contains(lines[i], "\x1b[48;") {
+			if paintsBackground(lines[i]) {
 				t.Errorf("dark=%v: line %d paints a background: %q", dark, i, lines[i])
 			}
 		}
@@ -6651,4 +6651,65 @@ func TestARefusedDesignApprovalSaysSo(t *testing.T) {
 	view := ansi.Strip(m.Content())
 	assert.Check(t, cmp.Contains(view, "Could not approve the design: send the approve-for-units event: 409 Conflict — approve-for-units is not accepted now"), view)
 	assert.Check(t, m.moving == nil, "a refused event started the wait")
+}
+
+var bgSGR = regexp.MustCompile(`\x1b\[(?:[0-9]+;)*(?:4[0-8]|10[0-7])(?:;[0-9]+)*m`)
+
+// paintsBackground reports whether line sets any background colour.
+func paintsBackground(line string) bool { return bgSGR.MatchString(line) }
+
+func TestPaintsBackground(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		seq  string
+		want bool
+	}{
+		{
+			seq:  "\x1b[40m",
+			want: true,
+		},
+		{
+			seq:  "\x1b[1;47m",
+			want: true,
+		},
+		{
+			seq:  "\x1b[100m",
+			want: true,
+		},
+		{
+			seq:  "\x1b[48;2;1;2;3m",
+			want: true,
+		},
+		{
+			seq:  "\x1b[31m",
+			want: false,
+		},
+		{
+			seq:  "\x1b[1m",
+			want: false,
+		},
+	} {
+		assert.Check(t, cmp.Equal(paintsBackground(tc.seq), tc.want), "%q", tc.seq)
+	}
+}
+
+func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
+	t.Parallel()
+	nonANSI := regexp.MustCompile(`\x1b\[(?:[0-9]+;)*[34]8;[25];`)
+	for _, dark := range []bool{true, false} {
+		store := newFakeStore()
+		store.TextV = twoParts + "\n\n```go\nfunc f() {}\n```"
+		m := New(context.Background(), store, "plan it").WithTerminal(dark, false)
+		m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+		m = startPlan(t, m, "Plan")
+		m = refreshed(t, m)
+		m = drive(t, m, press("tab"))
+		m = drive(t, m, press("c"))
+		m.commentInput.SetValue("too vague")
+		m = drive(t, m, press("enter"))
+
+		raw := m.Content() + "\n" + m.actionBar()
+		assert.Check(t, !nonANSI.MatchString(raw), "dark=%v: a 256-colour or truecolour sequence is drawn: %q", dark, nonANSI.FindString(raw))
+		assert.Check(t, paintsBackground(raw), "dark=%v: no block keeps a ground of its own", dark)
+	}
 }

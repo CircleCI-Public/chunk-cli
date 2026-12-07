@@ -42,7 +42,7 @@ func (m Model) Content() string {
 		strings.Join(fit(m.listLines(listWidth, contentHeight), listWidth, contentHeight), "\n"))
 	body := left
 	if rightWidth > 0 {
-		lines := fit(m.previewLines(rightWidth), rightWidth, contentHeight)
+		lines := fit(m.previewLines(rightWidth, contentHeight), rightWidth, contentHeight)
 		for i, l := range lines {
 			lines[i] = " " + l
 		}
@@ -228,9 +228,18 @@ func ago(t time.Time) string {
 	}
 }
 
-func (m Model) previewLines(width int) []string {
+// logoRows is the logo's rows, a blank row, and the hint.
+var logoRows = strings.Count(theme.Logo, "\n") + 1 + 2
+
+func (m Model) previewLines(width, height int) []string {
 	var rows []string
 	if m.id == "" {
+		if width >= lipgloss.Width(theme.Logo) && height >= logoRows {
+			for _, line := range strings.Split(theme.Logo, "\n") {
+				rows = append(rows, m.styles.Logo.Render(line))
+			}
+			rows = append(rows, "")
+		}
 		return append(rows, m.styles.Dim.Render("Select a flow to preview."))
 	}
 	// Select may be called between updates. Never display the previous plan's

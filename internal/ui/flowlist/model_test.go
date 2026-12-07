@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/color"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
@@ -266,6 +268,20 @@ func TestNavigation(t *testing.T) {
 			assert.Check(t, cmp.Contains(rows, "retry-jitter"), "rows:\n%s", strings.Join(rows, "\n"))
 			assert.Check(t, cmp.Contains(d.content(), "▶ retry-jitter"))
 		})
+	})
+}
+
+func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
+	nonANSI := regexp.MustCompile(`\x1b\[(?:[0-9]+;)*[34]8;[25];`)
+	synctest.Test(t, func(t *testing.T) {
+		for _, bg := range []color.Color{color.Black, color.White} {
+			d := newDriver(t, fixed(circleci.Flow{ID: "a", Title: "A"}), preview)
+			d.send(tea.WindowSizeMsg{Width: 120, Height: 35})
+			d.load()
+			d.send(tea.BackgroundColorMsg{Color: bg})
+			raw := d.m.Content()
+			assert.Check(t, !nonANSI.MatchString(raw), "bg=%v: a 256-colour or truecolour sequence is drawn: %q", bg, nonANSI.FindString(raw))
+		}
 	})
 }
 
@@ -1980,3 +1996,97 @@ func doc(text string) plan.Structure {
 
 // textOf is the text of the first block of doc's Outcome.
 func textOf(s plan.Structure) string { return s.Sections[0].Blocks[0].Text }
+
+func TestPreviewShowsTheLogoWithNoFlowSelected(t *testing.T) {
+	const logoFragment = "|_| |_|\\__,_|"
+	const hint = "Select a flow to preview."
+	{
+		for _, tc := range []struct {
+			name string
+			w, h int
+			logo bool
+		}{
+			{
+				name: "wide and tall",
+				w:    120,
+				h:    35,
+				logo: true,
+			},
+			{
+				name: "pane exactly logo wide",
+				w:    67, // pane 30
+				h:    35,
+				logo: true,
+			},
+			{
+				name: "pane one column narrower",
+				w:    66, // pane 29
+				h:    35,
+				logo: false,
+			},
+			{
+				name: "content exactly 7 rows",
+				w:    120,
+				h:    10,
+				logo: true,
+			},
+			{
+				name: "content 6 rows",
+				w:    120,
+				h:    9,
+				logo: false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					d := newDriver(t, fixed(), preview)
+					d.send(d.m.Init()())
+					d.step()
+					d.send(tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
+					text := d.content()
+					assert.Check(t, cmp.Contains(text, hint))
+					assert.Check(t, cmp.Equal(strings.Contains(text, logoFragment), tc.logo))
+				})
+			})
+		}
+
+		t.Run("selected flow has no logo", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := newDriver(t, fixed(circleci.Flow{ID: "a", Title: "A"}), preview)
+				d.send(tea.WindowSizeMsg{Width: 120, Height: 35})
+				d.load()
+				assert.Check(t, !strings.Contains(d.content(), logoFragment))
+			})
+		})
+		t.Run("while the list loads", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := newDriver(t, fixed(circleci.Flow{ID: "a", Title: "A"}), preview)
+				d.send(tea.WindowSizeMsg{Width: 120, Height: 35})
+				text := d.content()
+				assert.Check(t, cmp.Contains(text, logoFragment))
+				assert.Check(t, cmp.Contains(text, hint))
+			})
+		})
+		t.Run("logo follows the background", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fgSeq := func(c color.Color) string {
+					s := lipgloss.NewStyle().Foreground(c).Render("x")
+					b, _, _ := strings.Cut(s, "x")
+					return b
+				}
+				d := newDriver(t, fixed(), preview)
+				d.send(d.m.Init()())
+				d.step()
+				d.send(tea.WindowSizeMsg{Width: 120, Height: 35})
+				d.send(tea.BackgroundColorMsg{Color: color.Black})
+				raw := d.m.Content()
+				assert.Check(t, cmp.Contains(raw, fgSeq(theme.Yellow)))
+				assert.Check(t, !strings.Contains(raw, fgSeq(theme.Navy)))
+				d.send(tea.BackgroundColorMsg{Color: color.White})
+				raw = d.m.Content()
+				assert.Check(t, cmp.Contains(raw, fgSeq(theme.Navy)))
+				assert.Check(t, !strings.Contains(raw, fgSeq(theme.Yellow)))
+			})
+		})
+	}
+}

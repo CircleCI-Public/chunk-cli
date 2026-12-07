@@ -507,11 +507,11 @@ func (m Model) Content() string {
 // NewRenderer is a glamour renderer for the terminal's background that wraps
 // at width.
 func NewRenderer(dark bool, width int) (*glamour.TermRenderer, error) {
-	style := "light"
-	if dark {
-		style = "dark"
-	}
-	return glamour.NewTermRenderer(glamour.WithStandardStyle(style), glamour.WithWordWrap(width))
+	return glamour.NewTermRenderer(
+		glamour.WithStyles(markdownStyle(dark)),
+		glamour.WithChromaFormatter("terminal16"),
+		glamour.WithWordWrap(width),
+	)
 }
 
 // RenderMarkdown renders md with glamour at width, or returns it as typed
