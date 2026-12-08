@@ -349,6 +349,8 @@ title and request you type for a new plan do, and `R` claims a plan nobody
 holds. `ctrl+p` goes back to the list to
 switch plans; each open plan keeps its activity while another is shown,
 and the worker keeps planning after chunk closes.
+Press `ctrl+x` to show the pane you are in full screen and copy text with your
+terminal's own selection; `esc` goes back.
 The Overview is on the left and the plan is on the right, under a one-row strip that says
 where the flow is and what comes next. The Overview has the plan's outcome, a timeline of its
 stages (Created, Planning, Building, Integrating, Done) that holds what you asked and

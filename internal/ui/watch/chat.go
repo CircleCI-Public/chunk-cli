@@ -28,6 +28,28 @@ func (m Model) updateChat(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, handled bool
 		return m, nil, false
 	}
 	k := m.keys()
+	if m.chatFocused && m.chatView.Zoomed() {
+		switch {
+		case key.Matches(msg, k.Zoom, k.Unfocus):
+			*m.chatView = m.chatView.SetZoom(false)
+			return m, nil, true
+		case key.Matches(msg, k.ForceQuit):
+			*m.chatView = m.chatView.SetZoom(false)
+			return m.quitWithPlansFromChat()
+		}
+		// In full screen the chat gets every other key, and only scrolls.
+		var cmd tea.Cmd
+		*m.chatView, cmd = m.chatView.Update(msg)
+		return m, cmd, true
+	}
+	if m.screenZoomed() {
+		// The screen has the keyboard, and ignores ctrl+o in full screen.
+		return m, nil, false
+	}
+	if m.chatFocused && key.Matches(msg, k.Zoom) {
+		*m.chatView = m.chatView.SetZoom(true)
+		return m, nil, true
+	}
 	if key.Matches(msg, k.Chat) {
 		var cmd tea.Cmd
 		switch {
@@ -51,30 +73,36 @@ func (m Model) updateChat(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, handled bool
 		next, cmd := m.hideChat()
 		return next, cmd, true
 	case key.Matches(msg, k.ForceQuit):
-		next, cmd := m.quitWithPlans()
-		if !next.confirmPlanQuit {
-			return next, cmd, true // tea.Quit; the chat's session runs on in the daemon
-		}
-		// The question is asked on Flows: beside the chat, or instead of
-		// one that covered the screen.
-		var cmds []tea.Cmd
-		if next.sideBySide() {
-			next = next.focusMain()
-		} else {
-			next, cmd = next.hideChat()
-			cmds = append(cmds, cmd)
-		}
-		if next.planOpen {
-			note := next.note
-			next, cmd = next.showFlows()
-			next.note = note
-			cmds = append(cmds, cmd)
-		}
-		return next, tea.Batch(cmds...), true
+		return m.quitWithPlansFromChat()
 	}
 	var cmd tea.Cmd
 	*m.chatView, cmd = m.chatView.Update(msg)
 	return m, cmd, true
+}
+
+// quitWithPlansFromChat is ctrl+c in the chat: quit, or ask about unsent
+// plan input on Flows.
+func (m Model) quitWithPlansFromChat() (_ Model, _ tea.Cmd, handled bool) {
+	next, cmd := m.quitWithPlans()
+	if !next.confirmPlanQuit {
+		return next, cmd, true // tea.Quit; the chat's session runs on in the daemon
+	}
+	// The question is asked on Flows: beside the chat, or instead of
+	// one that covered the screen.
+	var cmds []tea.Cmd
+	if next.sideBySide() {
+		next = next.focusMain()
+	} else {
+		next, cmd = next.hideChat()
+		cmds = append(cmds, cmd)
+	}
+	if next.planOpen {
+		note := next.note
+		next, cmd = next.showFlows()
+		next.note = note
+		cmds = append(cmds, cmd)
+	}
+	return next, tea.Batch(cmds...), true
 }
 
 // showChat shows the chat beside the screen showing, which is kept as it
@@ -98,7 +126,7 @@ func (m Model) showChat() (Model, tea.Cmd) {
 // hideChat gives the screen its width back. The chat stops polling, and
 // its session runs on in the daemon.
 func (m Model) hideChat() (Model, tea.Cmd) {
-	*m.chatView = m.chatView.Close()
+	*m.chatView = m.chatView.Close().SetZoom(false)
 	m.chatShown, m.chatFocused = false, false
 	return m.resize()
 }
