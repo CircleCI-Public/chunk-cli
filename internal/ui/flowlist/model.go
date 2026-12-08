@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/plan"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
 
 // OpenMsg asks the host to open a flow's plan workspace. ID is the flow's,
@@ -100,6 +102,12 @@ type Model struct {
 	dark    bool
 	styles  theme.Styles
 
+	// zoomed is whether the selected flow's preview is shown alone, at the
+	// full width. zoomView scrolls it.
+	zoomed   bool
+	zoomedID string // the flow zoom began on; zoom ends if another is selected
+	zoomView viewport.Model
+
 	// ask is the ID of the flow a delete question is open about, and
 	// askTitle its title as asked. deleting is the flow the host is deleting.
 	ask, askTitle, deleting string
@@ -155,11 +163,16 @@ type renderKey struct {
 // New creates a list of the flows list returns, each previewed with
 // preview. Both callbacks must honor ctx cancellation.
 func New(ctx context.Context, list func(context.Context) ([]circleci.Flow, error), preview func(context.Context, string) (plan.Structure, []circleci.PlanComment, error)) Model {
+	zoomView := viewport.New()
+	zoomView.KeyMap = viewport.KeyMap{}
 	return Model{
 		ctx: ctx, list: list, preview: preview, width: 80, height: 24, dark: true, styles: theme.New(true),
-		cache: map[string]cached{}, render: plan.Lines,
+		cache: map[string]cached{}, render: plan.Lines, zoomView: zoomView,
 	}
 }
+
+// Zoomed is whether the selected flow's preview is shown fullscreen.
+func (m Model) Zoomed() bool { return m.zoomed }
 
 // WithParents has the list read each flow's parent plan with parents, a
 // map from plan ID to its parent's ID, after each successful list. A flow
@@ -332,6 +345,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		_, m.previewLoaded = m.cache[m.id]
 		refreshPreview = true
 	}
+	m.syncZoom()
 	// Before startPreview, so the fetch knows a render is already in flight.
 	cmds = append(cmds, m.renderPreview())
 	if m.id != "" && !m.previewing && (refreshPreview || !m.previewLoaded && m.previewErr == nil) {
@@ -356,11 +370,24 @@ func noBlocks(s plan.Structure) bool { return len(s.Sections) == 0 && s.Units ==
 // is now would have: the zero key when the pane is not drawn or there is
 // nothing to draw.
 func (m Model) renderKey(entry cached) renderKey {
-	w := m.previewWidth()
+	w := m.textWidth()
 	if w == 0 || noBlocks(entry.structure) {
 		return renderKey{}
 	}
-	return renderKey{gen: entry.gen, width: w - 4, dark: m.dark}
+	return renderKey{gen: entry.gen, width: w, dark: m.dark}
+}
+
+// textWidth is the width the preview's text is rendered at: the whole
+// screen when zoomed, else the pane's inside its padding; 0 when the pane is
+// not drawn.
+func (m Model) textWidth() int {
+	if m.zoomed {
+		return m.width
+	}
+	if w := m.previewWidth(); w > 0 {
+		return w - 4
+	}
+	return 0
 }
 
 // renderPreview starts a render of the selected flow's cached plan structure,
@@ -436,7 +463,8 @@ func (m *Model) startPreview() tea.Cmd {
 	if entry.pending != (renderKey{}) {
 		have = entry.pending
 	}
-	width, dark, drawn := m.previewWidth()-4, m.dark, m.previewWidth() > 0
+	width, dark := m.textWidth(), m.dark
+	drawn := width > 0
 	return func() tea.Msg {
 		if ctx.Err() != nil {
 			return nil
@@ -473,7 +501,58 @@ func (m *Model) dropGoneQuestions() {
 	}
 }
 
+// syncZoom ends full screen when its flow is gone, and else sizes and fills
+// the zoomed preview.
+func (m *Model) syncZoom() {
+	if !m.zoomed {
+		return
+	}
+	if f, ok := m.selected(); !ok || f.ID != m.zoomedID {
+		m.zoomed = false // the flow went away
+		return
+	}
+	m.zoomView.SetWidth(m.width)
+	m.zoomView.SetHeight(max(0, m.height-zoom.Rows(m.height)))
+	m.zoomView.SetContentLines(m.previewLines(m.width, m.height))
+}
+
+// beginZoom starts full screen on the zoom key, and is whether the key was
+// the zoom key's: an open question is answered by its own keys alone, so it
+// swallows the key without zooming.
+func (m *Model) beginZoom(msg tea.KeyPressMsg, k keyMap) bool {
+	if m.showKeys || !key.Matches(msg, zoom.NewKeys().Toggle) {
+		return false
+	}
+	if m.ask != "" || !k.Zoom.Enabled() {
+		return m.ask != ""
+	}
+	m.zoomed, m.zoomedID = true, m.id
+	m.zoomView.GotoTop()
+	return true
+}
+
+// zoomKey handles a key in full screen: only leaving, quitting and scrolling.
+func (m *Model) zoomKey(msg tea.KeyPressMsg, k keyMap) tea.Cmd {
+	zk := zoom.NewKeys()
+	switch {
+	case key.Matches(msg, zk.Toggle, zk.Leave):
+		m.zoomed = false
+	case key.Matches(msg, k.ForceQuit):
+		return func() tea.Msg { return QuitMsg{} }
+	default:
+		zoom.Scroll(zk, msg, &m.zoomView) // scroll keys move the preview, not the selection
+	}
+	return nil
+}
+
 func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
+	k := m.keys()
+	if m.zoomed {
+		return m.zoomKey(msg, k)
+	}
+	if handled := m.beginZoom(msg, k); handled {
+		return nil
+	}
 	// An open question takes the key first; anything but y cancels it.
 	if m.ask != "" {
 		id, title := m.ask, m.askTitle
@@ -483,7 +562,6 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	k := m.keys()
 	if m.showKeys {
 		switch {
 		case key.Matches(msg, k.Help) || msg.String() == "esc":
