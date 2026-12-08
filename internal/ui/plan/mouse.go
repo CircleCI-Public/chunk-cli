@@ -31,6 +31,9 @@ type lastClick struct {
 // click moves the keyboard to what was clicked, and dragging selects text to
 // copy.
 func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
+	if m.zoomed {
+		return m, nil
+	}
 	switch msg := msg.(type) {
 	case tea.MouseWheelMsg:
 		return m.wheel(msg)
