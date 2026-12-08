@@ -11,3 +11,6 @@ func WithRender(m Model, r func(s plan.Structure, width int, dark bool) []string
 	m.render = r
 	return m
 }
+
+// PreviewWidthForTest is the preview pane's width.
+func (m Model) PreviewWidthForTest() int { return m.previewWidth() }
