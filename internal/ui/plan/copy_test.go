@@ -218,3 +218,20 @@ func TestAShiftClickDoesNotBeginASelectionOfText(t *testing.T) {
 
 	assert.Check(t, !m.text.drag.Held())
 }
+
+func TestZoomCancelsADrag(t *testing.T) {
+	t.Parallel()
+	m, _ := planned(t, 140, 40, twoParts)
+	y := rowOf(t, m, "The flag exists.")
+	x := planText(m)
+	m = drive(t, m, click(x+4, y))
+	m = drive(t, m, motion(x+7, y))
+
+	var cmd tea.Cmd
+	m, cmd = m.Update(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+	assert.Check(t, cmp.Equal(clipboardOf(cmd), ""))
+	m, cmd = m.Update(tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl})
+	assert.Check(t, cmp.Equal(clipboardOf(cmd), ""))
+	assert.Check(t, cmp.Equal(m.selectedText(), ""))
+	assert.Check(t, cmp.Equal(m.shown(textPlan), m.viewOf(textPlan).View()), "a selection is still drawn")
+}

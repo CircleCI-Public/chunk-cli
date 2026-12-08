@@ -24,6 +24,8 @@ func (s Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (s Screen) View() tea.View {
 	v := tea.NewView(s.Model.Content())
 	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
+	if !s.Model.Zoomed() {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
 	return v
 }

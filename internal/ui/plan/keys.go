@@ -4,6 +4,7 @@ import (
 	"charm.land/bubbles/v2/key"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
 
 // keyMap is every key the planning screen answers to. The handlers match
@@ -55,7 +56,9 @@ type keyMap struct {
 	Focus  key.Binding
 	Switch key.Binding
 	// Chat is the host's; it is here for its hint.
-	Chat     key.Binding
+	Chat key.Binding
+	// Zoom makes the focused pane fullscreen.
+	Zoom     key.Binding
 	SendPlan key.Binding
 	// Resume has the default worker claim the plan when nobody holds it.
 	Resume key.Binding
@@ -108,6 +111,7 @@ func (m Model) keys() keyMap {
 		DeletePlan:      key.NewBinding(key.WithKeys("X"), key.WithHelp("X", "delete plan")),
 		Focus:           key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", m.focusHelp())),
 		Switch:          key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "switch plan")),
+		Zoom:            zoom.NewKeys().Toggle,
 		Chat:            key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "chat")),
 		SendPlan:        key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "approve plan")),
 		Resume:          key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "claim")),
@@ -219,6 +223,7 @@ func (m Model) endKeys(k *keyMap) {
 		b.SetEnabled(m.askingReason)
 	}
 	k.Chat.SetEnabled(m.chatKey && !m.commenting)
+	k.Zoom.SetEnabled(m.width > 0)
 }
 
 // focusHelp is where tab goes: to the plan from the Overview, or the request
@@ -314,7 +319,7 @@ func (k keyMap) ShortHelp() []key.Binding {
 	}
 	hints = append(hints, moves...)
 	return append(hints,
-		k.Focus, k.SendPlan, k.Resume, k.StopBuild, k.Quit, k.Chat, k.End, k.DeletePlan,
+		k.Focus, k.SendPlan, k.Resume, k.StopBuild, k.Quit, k.Chat, k.Zoom, k.End, k.DeletePlan,
 		k.SectionBack, k.Delete, k.Resolve, prev, k.ExtendUp, k.PageUp, k.RequestPageUp,
 	)
 }
