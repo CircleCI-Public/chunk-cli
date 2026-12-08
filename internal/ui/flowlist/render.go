@@ -14,6 +14,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
 
 // minPreview is the narrowest preview pane worth drawing. Below it the list
@@ -25,6 +26,13 @@ const minPreview = 30
 func (m Model) Content() string {
 	if m.width == 0 || m.height == 0 {
 		return ""
+	}
+	if m.zoomed {
+		view := m.zoomView.View()
+		if zoom.Rows(m.height) > 0 {
+			view += "\n" + zoom.Hint(m.styles, m.width)
+		}
+		return view
 	}
 	footer := m.footerLines()
 	// The panes' top and bottom edges.

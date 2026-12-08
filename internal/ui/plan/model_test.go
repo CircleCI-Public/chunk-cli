@@ -5525,7 +5525,7 @@ func endScreen(t *testing.T, store *fakeStore, state string, events ...string) M
 	store.StateV = state
 	store.setEvents(events...)
 	m := New(context.Background(), store, "")
-	m = drive(t, m, tea.WindowSizeMsg{Width: 170, Height: 40})
+	m = drive(t, m, tea.WindowSizeMsg{Width: 200, Height: 40})
 	// An existing plan opens on the right pane.
 	return refreshed(t, m)
 }

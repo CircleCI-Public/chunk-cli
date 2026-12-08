@@ -243,7 +243,13 @@ chunk
   leaves from the top; where leaving would drop unsent
   comments or a request it asks first. `q` quits wherever no text is being
   typed and `ctrl+c` always quits. `ctrl+o` shows a chat beside any
-  screen, and hides it. A lowercase key is the common action and its
+  screen, and hides it. `ctrl+x` shows the pane with the keyboard full
+  screen, without the other panes, borders or footer, and gives the mouse back
+  to the terminal so its own selection copies the text; `ctrl+x` or `esc`
+  brings the screen back. In full screen only the scroll keys (`↑↓ j k`,
+  `pgup`/`pgdn`, `ctrl+u`/`ctrl+d`, `g`/`G`, `home`/`end`) do anything, besides `ctrl+x`/`esc`
+  to leave and `ctrl+c`, which leaves full screen and quits as usual; other keys
+  are ignored. A lowercase key is the common action and its
   capital the bigger one (`n` and `N` go to the next and previous comment). Plain letters are never actions while a text
   box has focus. Footer hints read `key action`, in lowercase.
 - Telemetry is opt-out. Events are anonymous until you authenticate with
@@ -384,7 +390,8 @@ chunk
   releases the plan's claim, so the worker stops. The plan stays where it
   is, and `R` claims it again. If the release fails, or answers 409 because
   the claim changed, the screen shows the error and keeps showing who holds
-  the plan. The flow list also offers `X`: it
+  the plan. The flow list also offers `ctrl+x`, which shows the selected
+  flow's preview full screen, and `X`: it
   deletes the selected plan, its comments and its flow after a y/n question in the footer, where any key but `y` cancels. It is
   not offered on a plan a session claims.
 
@@ -464,7 +471,8 @@ chunk
   with the machine's clipboard tool (`pbcopy`, `wl-copy`, `xclip`, `xsel` or
   `clip.exe`) when it has one and the session is not over ssh; over ssh it
   needs a terminal that allows the sequence (in tmux,
-  `set -g set-clipboard on`).
+  `set -g set-clipboard on`). For the terminal's own selection, press
+  `ctrl+x`: the pane goes full screen and the terminal gets the mouse back.
 
   `e` edits the highlighted part, or the run of parts `shift+↑/↓` selected,
   in `$VISUAL` or `$EDITOR` (`vi` when neither is set), for a change that is
@@ -600,7 +608,9 @@ chunk
   chat covers the screen instead, and `esc` hides it. Clicking either side
   gives it the keyboard, and the wheel scrolls the side under the pointer. Dragging the mouse over the conversation
   selects its text and puts it on the clipboard when the button is let go, as
-  on a plan's screen, without a message's frame. The line under the
+  on a plan's screen, without a message's frame. For the terminal's own
+  selection, press `ctrl+x`: the pane goes full screen and the terminal gets
+  the mouse back. The line under the
   conversation says what was copied for 2 seconds. A key press or a click
   clears the selection. The chunk daemon runs one chat session
   per repository, so every `chunk ui` there shares its conversation, and

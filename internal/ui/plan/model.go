@@ -37,6 +37,8 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/clipboard"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
 
 // ReadyToApprove is whether f waits for the developer to approve it:
@@ -410,6 +412,10 @@ type Model struct {
 	// whether it tells shift+enter from enter.
 	dark          bool
 	disambiguates bool
+	// zoomed is whether the focused pane's text fills the screen; zoomY is
+	// that view's scroll offset when it began.
+	zoomed bool
+	zoomY  int
 	// back is whether the host keeps the screen to reopen once it is closed,
 	// so leaving it loses nothing and stops nothing.
 	back bool
@@ -1016,6 +1022,13 @@ func focusFor(state string) pane {
 func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	m.clearText()
 	k := m.keys()
+	if m.zoomed {
+		return m.zoomKey(msg, k)
+	}
+	if key.Matches(msg, k.Zoom) {
+		m.SetZoom(true)
+		return m, nil
+	}
 	if m.askingReason {
 		// Before Quit, so esc keeps the plan rather than leaving.
 		return m.answerReason(msg, k)
@@ -1573,7 +1586,66 @@ func (m *Model) topRows() int {
 	return headerRows + stripRows
 }
 
+// Zoomed is whether a pane's text fills the screen.
+func (m Model) Zoomed() bool { return m.zoomed }
+
+// SetZoom shows the focused pane's text on the whole screen, or puts the
+// layout back as it was.
+func (m *Model) SetZoom(on bool) {
+	if m.zoomed == on {
+		return
+	}
+	t := m.zoomText()
+	if on {
+		m.clearText() // cancels an in-app drag; nothing is copied
+		m.zoomY = m.viewOf(t).YOffset()
+	}
+	m.zoomed = on
+	// The plan is drawn again at the new width, which would drop a selection
+	// of its parts; the blocks are the same, so it is put back.
+	anchor := m.anchor
+	m.layout()
+	if anchor >= 0 && anchor < len(m.blocks) {
+		m.anchor = anchor
+	}
+	if !on {
+		m.viewOf(t).SetYOffset(m.zoomY)
+	}
+}
+
+// zoomText is the pane fullscreen shows: the focused one.
+func (m Model) zoomText() textView {
+	if m.focus == panePlan {
+		return textPlan
+	}
+	return textOverview
+}
+
+// zoomKey handles a key while a pane is fullscreen: leave, scroll, or ctrl+c.
+func (m Model) zoomKey(msg tea.KeyPressMsg, k keyMap) (Model, tea.Cmd) {
+	zk := zoom.NewKeys()
+	switch {
+	case key.Matches(msg, zk.Toggle, zk.Leave):
+		m.SetZoom(false)
+	case key.Matches(msg, k.Quit) && msg.String() == "ctrl+c":
+		m.SetZoom(false)
+		return m.quit(msg.String())
+	default:
+		zoom.Scroll(zk, msg, m.viewOf(m.zoomText()))
+	}
+	return m, nil
+}
+
 func (m *Model) layout() {
+	if m.zoomed {
+		t := m.zoomText()
+		v := m.viewOf(t)
+		v.SetWidth(m.width + m.gutterOf(t))
+		v.SetHeight(max(0, m.height-zoom.Rows(m.height)))
+		m.renderPlan()
+		m.renderLeft()
+		return
+	}
 	inner := m.height - m.topRows() - footerRows - borderSize
 	m.planView.SetWidth(m.planWidth() - borderSize - 2*padX)
 	m.planView.SetHeight(inner - planFooterRows - padY)
@@ -1752,6 +1824,9 @@ func (m Model) Content() string {
 	if m.width == 0 {
 		return ""
 	}
+	if m.zoomed {
+		return m.zoomContent()
+	}
 	pane := func(focused bool, w int, title, content string) string {
 		edge := m.quiet()
 		if focused {
@@ -1793,6 +1868,21 @@ func (m Model) Content() string {
 		top += "\n" + m.tabs()
 	}
 	return lipgloss.JoinVertical(lipgloss.Left, top, panes, m.actionBar())
+}
+
+// zoomContent is the focused pane's text alone, with a hint row under it.
+func (m Model) zoomContent() string {
+	t := m.zoomText()
+	g := m.gutterOf(t)
+	lines := strings.Split(m.viewOf(t).View(), "\n")
+	for i, l := range lines {
+		lines[i] = ansi.Cut(l, g, g+m.width) // drops the cursor gutter and comment marks; cards keep their ┃ rail
+	}
+	out := strings.Join(lines, "\n")
+	if zoom.Rows(m.height) > 0 {
+		out += "\n" + zoom.Hint(theme.New(m.dark), m.width)
+	}
+	return out
 }
 
 // inputBoxes are the new plan's boxes, each under the pane's log. A box's

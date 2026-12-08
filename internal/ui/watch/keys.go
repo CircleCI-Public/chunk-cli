@@ -2,6 +2,8 @@ package watch
 
 import (
 	"charm.land/bubbles/v2/key"
+
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
 
 // keyMap is the keys the dashboard answers to itself. Every other key goes to
@@ -16,6 +18,9 @@ type keyMap struct {
 	// Unfocus, in the chat, gives the keyboard to the screen beside it, or
 	// hides a chat that covers the screen.
 	Chat, Unfocus key.Binding
+	// Zoom shows the pane with the keyboard full screen, and brings the
+	// layout back.
+	Zoom key.Binding
 }
 
 func (m Model) keys() keyMap {
@@ -25,5 +30,6 @@ func (m Model) keys() keyMap {
 
 		Chat:    key.NewBinding(key.WithKeys("ctrl+o")),
 		Unfocus: key.NewBinding(key.WithKeys("esc")),
+		Zoom:    zoom.NewKeys().Toggle,
 	}
 }

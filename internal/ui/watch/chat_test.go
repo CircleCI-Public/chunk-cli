@@ -16,6 +16,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/flowlist"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/plan"
 )
 
 var (
@@ -628,6 +629,24 @@ func TestADragStaysWithThePaneItBeganIn(t *testing.T) {
 		assert.Check(t, cmp.Equal(m.drag, dragNone))
 		assert.Check(t, m.flowsOpen)
 	})
+	t.Run("ctrl+x mid-drag", func(t *testing.T) {
+		c := &fakeChat{entries: []chat.Entry{{Reply: "One question is open."}}}
+		m := openChat(t, chatModel(t, &fakePlans{}, c, twoFlows...))
+		edge := m.mainWidth()
+		next, _ := m.Update(tea.MouseClickMsg{X: edge + 5, Y: 5, Button: tea.MouseLeft})
+		m = next.(Model)
+		assert.Assert(t, cmp.Equal(m.drag, dragChat))
+		m, _ = pressKey(m, ctrlX)
+		assert.Check(t, cmp.Equal(m.drag, dragNone))
+		m, _ = pressKey(m, ctrlX)
+		before := screen(m)
+		next, _ = m.Update(tea.MouseMotionMsg{X: 2, Y: 5, Button: tea.MouseLeft})
+		next, _ = next.(Model).Update(tea.MouseReleaseMsg{X: 2, Y: 5, Button: tea.MouseLeft})
+		m = next.(Model)
+		assert.Check(t, cmp.Equal(m.drag, dragNone))
+		assert.Check(t, cmp.Equal(screen(m), before))
+		assert.Check(t, !strings.Contains(m.View().Content, "\x1b[7m"), "a selection was made")
+	})
 	t.Run("resized mid-drag", func(t *testing.T) {
 		m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
 		edge := m.mainWidth()
@@ -681,6 +700,25 @@ func TestAWheelScrollsThePaneUnderThePointer(t *testing.T) {
 }
 
 func TestAPasteGoesToThePaneWithTheKeyboard(t *testing.T) {
+	t.Run("while zoomed", func(t *testing.T) {
+		m := chatModel(t, &fakePlans{plan: "# A plan"}, &fakeChat{})
+		m = openFlow(t, m, "p1", "A plan")
+		m, _ = pressKey(m, ctrlX)
+		before := screen(m)
+		next, _ := m.Update(tea.PasteMsg{Content: "zz"})
+		assert.Check(t, cmp.Equal(screen(next.(Model)), before), "a paste reached the zoomed plan")
+
+		m = openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
+		m = typeInto(m, "draft")
+		m, _ = pressKey(m, ctrlX)
+		before = screen(m)
+		next, _ = m.Update(tea.PasteMsg{Content: "zz"})
+		m = next.(Model)
+		assert.Check(t, cmp.Equal(screen(m), before), "a paste reached the zoomed chat")
+		m, _ = pressKey(m, ctrlX)
+		assert.Check(t, cmp.Contains(screen(m), "draft"))
+		assert.Check(t, !strings.Contains(screen(m), "zz"), screen(m))
+	})
 	t.Run("Flows", func(t *testing.T) {
 		m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
 		next, _ := m.Update(tea.PasteMsg{Content: "pasted"})
@@ -697,5 +735,196 @@ func TestAPasteGoesToThePaneWithTheKeyboard(t *testing.T) {
 		m = next.(Model)
 		assert.Check(t, cmp.Contains(screen(m), "zz"), "the paste did not reach the new plan's input")
 		assert.Check(t, !strings.Contains(m.chatView.Content(), "zz"), "a paste reached the chat without the keyboard")
+	})
+}
+
+var ctrlX = tea.KeyPressMsg{Code: 'x', Mod: tea.ModCtrl}
+
+// besideAt160 is a dashboard 160 columns wide with the chat beside the
+// screen, without the keyboard.
+func besideAt160(t *testing.T, m Model) Model {
+	t.Helper()
+	m = resized(m, 160)
+	m = openChat(t, m)
+	m, _ = pressKey(m, esc)
+	assert.Assert(t, m.chatShown && !m.chatFocused)
+	return m
+}
+
+func widest(s string) int {
+	w := 0
+	for _, row := range strings.Split(s, "\n") {
+		w = max(w, ansi.StringWidth(strings.TrimRight(row, " ")))
+	}
+	return w
+}
+
+func TestCtrlXFullScreensTheCurrentPaneOnEachScreen(t *testing.T) {
+	t.Run("Flows", func(t *testing.T) {
+		long := strings.Repeat("word ", 30)
+		fl := flowlist.New(t.Context(), func(context.Context) ([]circleci.Flow, error) { return twoFlows, nil },
+			func(context.Context, string) (plan.Structure, []circleci.PlanComment, error) {
+				return plan.Structure{Sections: []plan.Section{{Heading: "1. Outcome", Blocks: []plan.Block{{Type: "paragraph", Text: long}}}}}, nil, nil
+			})
+		c := &fakeChat{}
+		m := New().WithConnection(chunkd.Connection{}).
+			WithPlans(t.Context(), "/src/chunk-cli", (&fakePlans{}).planner).WithFlowList(fl).
+			WithChat(func() chat.Model { return chat.New(t.Context(), c.send, c.poll) })
+		m = deliverThen(t, sized(m), m.flows.Init(), 3)
+		m = besideAt160(t, m)
+		before := screen(m)
+		assert.Assert(t, cmp.Contains(before, "▶ Alpha"))
+		for _, row := range strings.Split(before, "\n") {
+			assert.Assert(t, ansi.StringWidth(strings.TrimRight(row, " ")) <= 160)
+		}
+		assert.Check(t, cmp.Equal(m.View().MouseMode, tea.MouseModeCellMotion))
+
+		m, cmd := pressKey(m, ctrlX)
+		assert.Assert(t, m.zoomed() && m.screenZoomed())
+		m = deliverThen(t, m, cmd, 3) // the preview is drawn again at the new width
+		got := screen(m)
+		assert.Check(t, !strings.Contains(got, "Alpha"), got)
+		assert.Check(t, !strings.Contains(got, "│"), got)
+		assert.Check(t, !strings.Contains(got, "chat · "), got)
+		assert.Check(t, cmp.Equal(m.View().MouseMode, tea.MouseModeNone))
+		assert.Check(t, m.View().AltScreen)
+		assert.Check(t, widest(got) > 100, "the preview does not fill the width: %d\n%s", widest(got), got)
+
+		m, cmd = pressKey(m, esc)
+		m = deliverThen(t, m, cmd, 3) // the preview is drawn again at the pane's width
+		assert.Check(t, !m.zoomed())
+		assert.Check(t, cmp.Equal(screen(m), before))
+		assert.Check(t, cmp.Equal(m.View().MouseMode, tea.MouseModeCellMotion))
+	})
+	t.Run("a plan screen", func(t *testing.T) {
+		p := &fakePlans{plan: "# Retry uploads\n\n## 1. Outcome\n\nRetry transient failures."}
+		m := chatModel(t, p, &fakeChat{})
+		m = openFlow(t, m, "p1", "Retry uploads")
+		m = deliver(t, m, workspaceCmd(m.planKey, m.planScreen.Poll()))
+		m = besideAt160(t, m)
+		before := screen(m)
+
+		m, _ = pressKey(m, ctrlX)
+		assert.Assert(t, m.zoomed())
+		got := screen(m)
+		assert.Check(t, cmp.Contains(got, "Retry transient failures."))
+		assert.Check(t, !strings.Contains(got, "│"), got)
+		assert.Check(t, !strings.Contains(got, "chat · "), got)
+		assert.Check(t, cmp.Equal(m.View().MouseMode, tea.MouseModeNone))
+
+		m, _ = pressKey(m, esc)
+		assert.Check(t, !m.zoomed())
+		assert.Check(t, cmp.Equal(screen(m), before))
+		assert.Check(t, cmp.Equal(m.View().MouseMode, tea.MouseModeCellMotion))
+	})
+}
+
+func TestCtrlXZoomsTheChatAndKeepsTheDraft(t *testing.T) {
+	m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
+	m = typeInto(m, "hello")
+	assert.Assert(t, cmp.Contains(screen(m), "hello"))
+	m, _ = pressKey(m, ctrlX)
+	assert.Assert(t, m.zoomed())
+	assert.Check(t, !strings.Contains(screen(m), "hello"), screen(m))
+	assert.Check(t, !strings.Contains(screen(m), "Alpha"), screen(m))
+	assert.Check(t, cmp.Equal(m.View().MouseMode, tea.MouseModeNone))
+	m = typeInto(m, "zzz")
+	assert.Check(t, !strings.Contains(screen(m), "zzz"))
+
+	m, _ = pressKey(m, ctrlX)
+	assert.Check(t, !m.zoomed() && m.chatFocused)
+	assert.Check(t, cmp.Contains(screen(m), "hello"))
+	assert.Check(t, !strings.Contains(screen(m), "zzz"), screen(m))
+}
+
+func TestFullScreenIgnoresCtrlPAndCtrlO(t *testing.T) {
+	ctrlP := tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl}
+	t.Run("plan", func(t *testing.T) {
+		p := &fakePlans{plan: "# Retry uploads\n\n## 1. Outcome\n\nRetry transient failures."}
+		m := chatModel(t, p, &fakeChat{})
+		m = openFlow(t, m, "p1", "Retry uploads")
+		m, _ = pressKey(m, ctrlX)
+		assert.Assert(t, m.zoomed())
+		before := screen(m)
+		m, _ = pressKey(m, ctrlP)
+		assert.Check(t, m.zoomed() && m.planOpen)
+		assert.Check(t, cmp.Equal(screen(m), before))
+		m, _ = pressKey(m, ctrlO)
+		assert.Check(t, m.zoomed() && !m.chatShown)
+		assert.Check(t, cmp.Equal(screen(m), before))
+	})
+	t.Run("chat", func(t *testing.T) {
+		m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
+		m, _ = pressKey(m, ctrlX)
+		before := screen(m)
+		m, _ = pressKey(m, ctrlO)
+		assert.Check(t, m.zoomed() && m.chatShown)
+		assert.Check(t, cmp.Equal(screen(m), before))
+	})
+}
+
+func TestResizeWhileZoomedThenLeave(t *testing.T) {
+	p := &fakePlans{plan: "# Retry uploads\n\n## 1. Outcome\n\nRetry transient failures."}
+	m := chatModel(t, p, &fakeChat{})
+	m = openFlow(t, m, "p1", "Retry uploads")
+	m = deliver(t, m, workspaceCmd(m.planKey, m.planScreen.Poll()))
+	m = besideAt160(t, m)
+	m, _ = pressKey(m, ctrlX)
+	m = resized(m, 80)
+	assert.Assert(t, m.screenZoomed(), "resize ended full screen")
+	assert.Check(t, !m.chatFocused)
+	assert.Check(t, cmp.Contains(screen(m), "Retry transient failures."))
+	m, _ = pressKey(m, esc)
+	assert.Check(t, !m.zoomed())
+	assert.Check(t, m.chatShown && m.chatFocused)
+	assert.Check(t, cmp.Contains(screen(m), "chat · "))
+	assert.Check(t, !strings.Contains(screen(m), "Retry transient failures."), screen(m))
+	assert.Check(t, cmp.Equal(m.View().WindowTitle, "chunk — chat"))
+}
+
+func TestClosedWhileZoomedEndsFullScreen(t *testing.T) {
+	m := chatModel(t, &fakePlans{plan: "# A plan"}, &fakeChat{}, twoFlows...)
+	m = openFlow(t, m, "a1", "Alpha")
+	m, _ = pressKey(m, ctrlX)
+	assert.Assert(t, m.zoomed())
+	next, _ := m.Update(workspaceMsg{key: m.planKey, msg: plan.ClosedMsg{}})
+	m = next.(Model)
+	assert.Check(t, !m.zoomed() && m.flowsOpen && !m.planOpen)
+	assert.Check(t, cmp.Contains(screen(m), "▶ Alpha"))
+	assert.Check(t, cmp.Equal(m.View().MouseMode, tea.MouseModeNone)) // Flows alone sets none
+}
+
+func TestCtrlCInFullScreenAsksAboutUnsentComments(t *testing.T) {
+	ctrlC := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	t.Run("a plan with unsent comments", func(t *testing.T) {
+		// ctrl+c leaves full screen and then does what it does on the
+		// plan screen without it.
+		plain := withUnsentComment(t, &fakeChat{})
+		plain, _ = pressKey(plain, esc)
+		plain, cmd := pressKey(plain, ctrlC)
+		if cmd != nil {
+			plain = deliver(t, plain, cmd)
+		}
+
+		m := withUnsentComment(t, &fakeChat{})
+		m, _ = pressKey(m, esc) // out of the comment input
+		m, _ = pressKey(m, ctrlX)
+		assert.Assert(t, m.zoomed())
+		m, cmd = pressKey(m, ctrlC)
+		if cmd != nil {
+			m = deliver(t, m, cmd)
+		}
+		assert.Check(t, !m.zoomed())
+		assert.Check(t, cmp.Equal(screen(m), screen(plain)))
+		assert.Check(t, cmp.Equal(m.planOpen, plain.planOpen))
+	})
+	t.Run("the chat", func(t *testing.T) {
+		m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
+		m, _ = pressKey(m, ctrlX)
+		m, cmd := pressKey(m, ctrlC)
+		assert.Check(t, !m.zoomed())
+		assert.Assert(t, cmd != nil)
+		_, quits := cmd().(tea.QuitMsg)
+		assert.Check(t, quits)
 	})
 }

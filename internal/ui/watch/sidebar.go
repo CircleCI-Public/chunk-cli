@@ -50,6 +50,11 @@ func (m Model) mainWidth() int {
 func (m Model) resize() (Model, tea.Cmd) {
 	m.drag = dragNone
 	size := tea.WindowSizeMsg{Width: m.mainWidth(), Height: m.height}
+	flowsSize := tea.WindowSizeMsg{Width: size.Width, Height: max(size.Height-1, 0)} // under the header
+	if m.screenZoomed() {
+		size = tea.WindowSizeMsg{Width: m.width, Height: m.height}
+		flowsSize = size
+	}
 	var cmds []tea.Cmd
 	for key := range m.planWorkspaces {
 		var cmd tea.Cmd
@@ -57,19 +62,18 @@ func (m Model) resize() (Model, tea.Cmd) {
 		cmds = append(cmds, cmd)
 	}
 	if m.flows != nil {
-		// The flow list draws under the dashboard's header.
 		var cmd tea.Cmd
-		*m.flows, cmd = m.flows.Update(tea.WindowSizeMsg{Width: size.Width, Height: max(size.Height-1, 0)})
+		*m.flows, cmd = m.flows.Update(flowsSize)
 		cmds = append(cmds, cmd)
 	}
 	if m.chatView != nil {
 		w := m.width
-		if m.sideBySide() {
+		if m.sideBySide() && !m.chatView.Zoomed() {
 			w = m.sidebarWidth()
 		}
 		*m.chatView = m.chatView.SetSize(w, m.height)
 	}
-	if m.chatShown && !m.sideBySide() && !m.chatFocused {
+	if m.chatShown && !m.sideBySide() && !m.chatFocused && !m.screenZoomed() {
 		var cmd tea.Cmd
 		m, cmd = m.focusChat()
 		cmds = append(cmds, cmd)

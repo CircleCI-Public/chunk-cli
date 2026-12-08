@@ -251,6 +251,9 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 
 // showFlows shows the flow list, with the last plan shown selected.
 func (m Model) showFlows() (Model, tea.Cmd) {
+	if m.planScreen != nil && m.planScreen.Zoomed() {
+		m.planScreen.SetZoom(false)
+	}
 	m.planOpen, m.flowsOpen = false, true
 	m.note = ""
 	if m.flows == nil {
@@ -298,7 +301,7 @@ func (m Model) updateWithPlan(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if next, cmd, ok := m.updateChat(msg); ok {
 			return next, cmd
 		}
-		if key.Matches(msg, k.Flows) {
+		if !m.screenZoomed() && key.Matches(msg, k.Flows) {
 			return m.showFlows()
 		}
 		if m.planOpen {
