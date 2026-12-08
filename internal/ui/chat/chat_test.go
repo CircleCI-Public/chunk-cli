@@ -624,3 +624,83 @@ func TestMarkdownStyleLeavesGlamoursStylesAlone(t *testing.T) {
 		assert.Check(t, cmp.Equal(*r.get(*r.cfg), want[i]), r.name)
 	}
 }
+
+func TestZoomedChatShowsTheConversationAlone(t *testing.T) {
+	m := chatWith(t, Entry{Message: "what's left?"}, Entry{Reply: "One question is open."}).WithPlace("p", "")
+	m = m.SetSize(100, 30)
+	normal := strings.Split(content(m), "\n")
+	tail := strings.Join(normal[len(normal)-4:], "\n")
+	assert.Check(t, cmp.Contains(tail, "Ask about your plans"))
+
+	m = m.SetZoom(true).SetSize(100, 30)
+	assert.Check(t, m.Zoomed())
+	view := content(m)
+	rows := strings.Split(view, "\n")
+	assert.Check(t, cmp.Equal(len(rows), 30), view)
+	for _, want := range []string{"what's left?", "One question is open.", "╭"} {
+		assert.Check(t, cmp.Contains(view, want))
+	}
+	assert.Check(t, !strings.Contains(view, "Ask about your plans"), view)
+	assert.Check(t, !strings.Contains(view, "chat · p"), view)
+	assert.Check(t, cmp.Contains(rows[len(rows)-1], "leave full screen"))
+}
+
+func TestZoomedChatIgnoresTyping(t *testing.T) {
+	m := chatWith(t, Entry{Reply: "hello"})
+	m = typed(m, "draft")
+	m = m.SetZoom(true).SetSize(80, 30)
+	m = typed(m, "abcxyz")
+	m, cmd := enter(m)
+	assert.Check(t, cmd == nil)
+	assert.Check(t, cmp.Equal(m.input.Value(), "draft"))
+	assert.Check(t, cmp.Equal(m.sending, 0))
+	assert.Check(t, cmp.Equal(len(m.entries), 1))
+	m = m.SetZoom(false).SetSize(80, 30)
+	assert.Check(t, cmp.Equal(m.input.Value(), "draft"))
+}
+
+func TestZoomedChatScrolls(t *testing.T) {
+	var entries []Entry
+	for i := range 40 {
+		entries = append(entries, Entry{Reply: "line " + strings.Repeat("x", i%5) + string(rune('a'+i%26))})
+	}
+	m := chatWith(t, entries...).SetZoom(true).SetSize(80, 20)
+	first := func(m Model) string { return strings.SplitN(content(m), "\n", 2)[0] }
+	atEnd := first(m)
+	m, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyPgUp})
+	afterPgUp := first(m)
+	assert.Check(t, afterPgUp != atEnd)
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'k', Text: "k"})
+	assert.Check(t, first(m) != afterPgUp)
+	m, _ = m.Update(tea.KeyPressMsg{Code: 'g', Text: "g"})
+	assert.Check(t, first(m) != atEnd)
+	assert.Check(t, cmp.Contains(first(m), "line"))
+	assert.Check(t, m.view.AtTop())
+}
+
+func TestZoomedUnavailableChat(t *testing.T) {
+	m := Unavailable("open chunk ui in a repository").SetZoom(true).SetSize(80, 30)
+	view := content(m)
+	assert.Check(t, cmp.Contains(view, "open chunk ui in a repository"))
+	assert.Check(t, cmp.Contains(view, "leave full screen"))
+	assert.Check(t, !strings.Contains(view, "chat"), view)
+	rows := strings.Split(ansi.Strip(m.Content()), "\n")
+	assert.Check(t, cmp.Len(rows, m.height))
+	assert.Check(t, cmp.Contains(rows[len(rows)-1], "leave full screen"))
+	m, cmd := enter(typed(m, "hi"))
+	assert.Check(t, cmd == nil)
+	_ = m.SetSize(80, 2).Content()
+}
+
+func TestSetZoomCancelsADrag(t *testing.T) {
+	m := chatWith(t, Entry{Reply: "One question is open."})
+	y := rowOf(t, m, "One question")
+	m, _ = m.Update(press(2, y))
+	m, _ = m.Update(motion(8, y))
+	assert.Check(t, m.drag.Held())
+	m.note = "copied"
+	m = m.SetZoom(true)
+	assert.Check(t, !m.drag.Held())
+	assert.Check(t, m.drag.Empty())
+	assert.Check(t, cmp.Equal(m.note, ""))
+}
