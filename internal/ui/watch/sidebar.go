@@ -68,6 +68,11 @@ func (m Model) resize() (Model, tea.Cmd) {
 	r := m.layout()
 	col := r.column()
 	size := tea.WindowSizeMsg{Width: col.Dx(), Height: col.Dy()}
+	flowsSize := tea.WindowSizeMsg{Width: r.main.Dx(), Height: r.main.Dy()}
+	if m.screenZoomed() {
+		size = tea.WindowSizeMsg{Width: m.width, Height: m.height}
+		flowsSize = size
+	}
 	var cmds []tea.Cmd
 	for key := range m.planWorkspaces {
 		var cmd tea.Cmd
@@ -76,13 +81,17 @@ func (m Model) resize() (Model, tea.Cmd) {
 	}
 	if m.flows != nil {
 		var cmd tea.Cmd
-		*m.flows, cmd = m.flows.Update(tea.WindowSizeMsg{Width: r.main.Dx(), Height: r.main.Dy()})
+		*m.flows, cmd = m.flows.Update(flowsSize)
 		cmds = append(cmds, cmd)
 	}
-	if m.chatView != nil && !r.chat.Empty() {
-		*m.chatView = m.chatView.SetSize(r.chat.Dx(), r.chat.Dy())
+	if m.chatView != nil && (!r.chat.Empty() || m.chatView.Zoomed()) {
+		w, h := r.chat.Dx(), r.chat.Dy()
+		if m.chatView.Zoomed() {
+			w, h = m.width, m.height
+		}
+		*m.chatView = m.chatView.SetSize(w, h)
 	}
-	if m.chatShown && r.rule.Empty() && !m.chatFocused {
+	if m.chatShown && r.rule.Empty() && !m.chatFocused && !m.screenZoomed() {
 		var cmd tea.Cmd
 		m, cmd = m.focusChat()
 		cmds = append(cmds, cmd)

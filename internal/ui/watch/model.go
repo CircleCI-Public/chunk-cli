@@ -153,8 +153,14 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	before := m.zoomed()
 	next, cmd := m.updateWithPlan(msg)
 	m = next.(Model)
+	if m.zoomed() != before {
+		var size tea.Cmd
+		m, size = m.resize()
+		cmd = tea.Batch(cmd, size)
+	}
 	// The screen beside the chat can change under it: Flows, another plan,
 	// a plan's status read. Its header and the next message follow.
 	if m.chatShown && m.chatView != nil {
@@ -196,6 +202,24 @@ func (m Model) pingDaemon() tea.Msg {
 }
 
 func (m Model) View() tea.View {
+	if m.chatShown && m.chatView != nil && m.chatView.Zoomed() {
+		v := tea.NewView(m.chatView.Content())
+		v.AltScreen = true
+		v.WindowTitle = "chunk — chat"
+		return v // no mouse: the terminal's own selection works
+	}
+	if m.screenZoomed() {
+		var v tea.View
+		if m.planOpen {
+			v = tea.NewView(m.planScreen.Content())
+			v.WindowTitle = "chunk"
+		} else {
+			v = tea.NewView(m.flows.Content())
+			v.WindowTitle = "chunk — flows"
+		}
+		v.AltScreen = true
+		return v // no mouse: the terminal's own selection works
+	}
 	r := m.layout()
 	v := m.screenView() // the column, and the window's properties
 	if m.chatShown && r.column().Empty() {
@@ -229,6 +253,20 @@ func fit(s string, r image.Rectangle) string {
 		out[i] = clip(lines[i], r.Dx())
 	}
 	return strings.Join(out, "\n")
+}
+
+// screenZoomed is whether the plan screen or the flow list's pane fills the
+// screen alone.
+func (m Model) screenZoomed() bool {
+	if m.planOpen && m.planScreen != nil {
+		return m.planScreen.Zoomed()
+	}
+	return !m.planOpen && m.flowsOpen && m.flows != nil && m.flows.Zoomed()
+}
+
+// zoomed is whether any pane fills the screen alone.
+func (m Model) zoomed() bool {
+	return m.chatShown && m.chatView != nil && m.chatView.Zoomed() || m.screenZoomed()
 }
 
 // screenView is the column: the plan screen, or the flow list under the

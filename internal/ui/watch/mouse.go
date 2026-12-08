@@ -13,6 +13,9 @@ import (
 // release to the pane it began in; the wheel to the pane under it; a paste
 // to the pane with the keyboard. The rule between the panes is neither's.
 func (m Model) updateMouse(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(tea.PasteMsg); ok && m.zoomed() {
+		return m, nil
+	}
 	r := m.layout()
 	col := r.column()
 	if m.chatShown && r.rule.Empty() {

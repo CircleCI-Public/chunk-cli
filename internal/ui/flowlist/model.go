@@ -174,6 +174,13 @@ func New(ctx context.Context, list func(context.Context) ([]circleci.Flow, error
 // Zoomed is whether the selected flow's preview is shown fullscreen.
 func (m Model) Zoomed() bool { return m.zoomed }
 
+// SetZoom ends full screen when on is false; it cannot begin one.
+func (m *Model) SetZoom(on bool) {
+	if !on {
+		m.zoomed = false
+	}
+}
+
 // WithParents has the list read each flow's parent plan with parents, a
 // map from plan ID to its parent's ID, after each successful list. A flow
 // whose parent is listed is drawn as its sub-plan.
