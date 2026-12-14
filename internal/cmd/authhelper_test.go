@@ -61,7 +61,7 @@ func insecureStorageCmd(cmd *cobra.Command) *cobra.Command {
 // cannot be forgotten at a call site, and every test keeps the args it means to
 // exercise. Tests must use this in place of NewRootCmd.
 func newTestRootCmd() *cobra.Command {
-	root := NewRootCmd("test")
+	root := NewRootCmd("test", nil)
 	_ = root.PersistentFlags().Set("insecure-storage", "true")
 	return root
 }

@@ -61,6 +61,11 @@ const (
 	EnvChunkNoTelemetry   = "CHUNK_NO_TELEMETRY"
 	EnvChunkSessionID     = "CHUNK_SESSION_ID"
 	EnvChunkNoUpdateCheck = "CHUNK_NO_UPDATE_CHECK"
+
+	// EnvChunkFactoryBinary names a local factory build to run for `factory ...`.
+	EnvChunkFactoryBinary = "CHUNK_FACTORY_BINARY"
+	// EnvChunkFactoryReleasesURL overrides the base URL factory is downloaded from.
+	EnvChunkFactoryReleasesURL = "CHUNK_FACTORY_RELEASES_URL"
 )
 
 // System/standard environment variable names.

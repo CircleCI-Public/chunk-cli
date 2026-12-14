@@ -25,6 +25,7 @@ chunk-cli/
     ├── circleci/              # CircleCI REST API client
     ├── claudecode/            # Runs claude -p on a sidecar and explains how the run ended
     ├── config/                # User config (XDG_CONFIG_HOME/chunk/config.json)
+    ├── factorybin/            # The factory binary chunk manages for the `factory` link: download, verify, store, exec
     ├── factoryplan/           # The flow screen's plan, relatives and session in factory
     ├── filecache/             # Generic JSON-on-disk cache (FileCache[T])
     ├── github/                # GitHub GraphQL client (pull requests, repos)
@@ -194,6 +195,8 @@ in `config.Resolve` and makes clients testable.
 | `DO_NOT_TRACK` | telemetry | Disable usage telemetry (any non-empty value) |
 | `CI` | telemetry, upgrade | Also disables usage telemetry and the update check (set by most CI systems) |
 | `CHUNK_NO_UPDATE_CHECK` | upgrade | Disable the new-version check and its notice (any non-empty value) |
+| `CHUNK_FACTORY_BINARY` | factorybin | Run this file for `factory ...` instead of the stored factory; nothing is downloaded or updated |
+| `CHUNK_FACTORY_RELEASES_URL` | factorybin | Override the S3 base URL factory is downloaded from (release.txt, checksums.txt, the binary), for tests |
 | `CHUNK_TELEMETRY_LOG` | telemetry | Log telemetry events to stderr instead of (or alongside) sending them |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | sidecar | Standard Go proxy env vars, honored when dialing the sidecar's WebSocket SSH tunnel (needed in devcontainers/networks where egress is proxy-only) |
 
@@ -657,6 +660,46 @@ Shared HTTP infrastructure used by `anthropic/`, `circleci/`, and `github/`:
 - Automatic retry via `hashicorp/go-retryablehttp` (up to 3 retries)
 - Configurable auth (Bearer token or custom header like `x-api-key`)
 - Fluent request builder: `httpcl.NewRequest(method, path, opts...)`
+
+## Factory binary (`internal/factorybin/`)
+
+`factorybin` manages the factory binary chunk runs when it is invoked as `factory`.
+It is stored at `<AppData>/bin/factory` (`~/.local/share/chunk/bin/factory`, honouring
+`XDG_DATA_HOME`), with the installed version in `<AppData>/bin/factory.version`. Factory
+counts as stored only when the binary is executable and the version file is not empty;
+anything else is downloaded again.
+
+Releases come from an S3 bucket (`CHUNK_FACTORY_RELEASES_URL` overrides the base):
+
+```
+<base>/release.txt                         the current version
+<base>/<version>/checksums.txt             lines of "<sha256> *<os>/<arch>/factory"
+<base>/<version>/<os>/<arch>/factory       the binary, darwin and linux on amd64 and arm64
+```
+
+The binary is served with `Content-Encoding: gzip`, and the sha256 in `checksums.txt` is of the
+decoded bytes. `Install` leaves `Accept-Encoding` to `net/http`, which decodes the stream, and
+hashes what it reads. The download is atomic: it goes to a `factory-*.tmp` file in the same
+directory and is renamed into place only after the hash matches, then `factory.version` is
+written the same way. A failed or killed download installs nothing, and the next download
+removes the leftover temp file. A `flock` on `<AppData>/bin/factory.lock` is held while
+downloading, so commands that start together on a machine with no factory (a hook and an MCP
+server) download once: the others wait, find the binary stored and skip it; being an OS lock,
+a command killed mid-download releases it. One timeout (`Config.Timeout`, 5 minutes) covers each request,
+body included, so a hung server cannot hold a hook open.
+
+Setup runs once. When factory is first downloaded, or on the first later command, and stdin and
+stdout are terminals (`Config.Interactive`) and `<AppData>/bin/factory.setup` does not exist, chunk
+runs `<factory> setup` with the terminal attached, still holding the lock, and then writes the
+marker whether setup succeeded or not, so a cancelled login is not asked again on every command;
+a failed setup is reported on stderr with a pointer to `factory setup`, and the command still
+runs. With no terminal (a hook, an MCP server) nothing runs and no marker is written, so the first
+command with a terminal does it. When the command typed is `factory setup`, chunk only writes the
+marker. `CHUNK_FACTORY_BINARY` never runs setup. What setup asks for and where it saves it belongs
+to factory, not chunk.
+
+All inputs, including both environment variables and the directory, are read once by
+`ConfigFromEnv` into a `Config`; no other function in the package reads the environment.
 
 ## Error Handling
 

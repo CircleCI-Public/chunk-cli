@@ -15,7 +15,7 @@ import (
 )
 
 func TestSkipUpdateCheck(t *testing.T) {
-	root := NewRootCmd("v1.0.0")
+	root := NewRootCmd("v1.0.0", nil)
 
 	// Cobra adds the __complete commands during Execute rather than up
 	// front, so they are checked by name. It runs root's persistent hooks
@@ -71,7 +71,7 @@ func TestSkipUpdateCheck(t *testing.T) {
 // --daemon is set so a skip-list miss returns true rather than being masked by
 // the default config's autoLaunchDaemon being false.
 func TestShouldAutoLaunchSkipsUIAndItsWatchAlias(t *testing.T) {
-	root := NewRootCmd("v1.0.0")
+	root := NewRootCmd("v1.0.0", nil)
 	for _, name := range []string{"ui", "watch"} {
 		cmd, _, err := root.Find([]string{name})
 		assert.NilError(t, err)

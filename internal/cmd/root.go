@@ -13,6 +13,7 @@ import (
 
 	"github.com/CircleCI-Public/chunk-cli/internal/chunkd"
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
+	"github.com/CircleCI-Public/chunk-cli/internal/factorybin"
 	"github.com/CircleCI-Public/chunk-cli/internal/session"
 	"github.com/CircleCI-Public/chunk-cli/internal/telemetry"
 	"github.com/CircleCI-Public/chunk-cli/internal/upgrade"
@@ -31,7 +32,10 @@ type updateCheckKey struct{}
 // both ever land in the same Segment workspace.
 const writeKey = "AbgkrgN4cbRhAVEwlzMkHbwvrXnxHh35"
 
-func NewRootCmd(version string) *cobra.Command {
+// NewRootCmd builds the chunk command tree. factoryCfg configures the factory
+// step of the update check and `chunk upgrade`; a nil pointer turns that step
+// off, which is what tests pass so they never touch a stored factory or S3.
+func NewRootCmd(version string, factoryCfg *factorybin.Config) *cobra.Command {
 	cobra.EnableTraverseRunHooks = true
 
 	rootCmd := &cobra.Command{
