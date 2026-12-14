@@ -34,7 +34,7 @@ const writeKey = "AbgkrgN4cbRhAVEwlzMkHbwvrXnxHh35"
 
 // NewRootCmd builds the chunk command tree. factoryCfg configures the factory
 // step of the update check and `chunk upgrade`; a nil pointer turns that step
-// off, which is what tests pass so they never touch a stored factory or S3.
+// off.
 func NewRootCmd(version string, factoryCfg *factorybin.Config) *cobra.Command {
 	cobra.EnableTraverseRunHooks = true
 
@@ -127,7 +127,7 @@ Configuration:
 	rootCmd.AddCommand(newReviewCmd())
 	rootCmd.AddCommand(newFactoryCmd())
 	rootCmd.AddCommand(newConflictsCmd())
-	rootCmd.AddCommand(newUpgradeCmd())
+	rootCmd.AddCommand(newUpgradeCmd(factoryCfg))
 	rootCmd.AddCommand(newReceiveTelemetryCmd())
 	rootCmd.AddCommand(newUICmd())
 	rootCmd.AddCommand(newDaemonCmd())

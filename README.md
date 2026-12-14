@@ -187,7 +187,7 @@ chunk skill install|list                   Manage AI agent skills
 chunk task config|run                      Configure and trigger CI tasks
 chunk commands                             List all available commands
 chunk completion install|uninstall         Shell completions
-chunk upgrade                              Update CLI
+chunk upgrade                              Update CLI, and the stored factory
 ```
 
 See [docs/CLI.md](docs/CLI.md) for the full command and flag reference.

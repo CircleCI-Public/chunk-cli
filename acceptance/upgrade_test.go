@@ -9,13 +9,17 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/binary"
 	testenv "github.com/CircleCI-Public/chunk-cli/internal/testing/env"
+	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakefactory"
+	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakereleases"
 	"github.com/CircleCI-Public/chunk-cli/internal/upgrade"
 )
 
@@ -123,4 +127,158 @@ func TestUpgradeAPIError(t *testing.T) {
 	combined := result.Stdout + result.Stderr
 	assert.Assert(t, strings.Contains(combined, "fetch latest release"),
 		"expected error about fetching release, got: %s", combined)
+}
+
+// upgradeFixture is a chunk release to upgrade to, a chunk install to replace,
+// a stored factory at 1.0.1-test and a factory release at newVersion.
+type upgradeFixture struct {
+	env         *testenv.TestEnv
+	installPath string
+	releases    *fakereleases.Server
+}
+
+func newUpgradeFixture(t *testing.T, newVersion string) *upgradeFixture {
+	t.Helper()
+	srv := newUpgradeFakeServer(t, makeFakeArchive(t))
+	installPath := filepath.Join(t.TempDir(), "chunk")
+	err := os.WriteFile(installPath, []byte("placeholder"), 0o755)
+	assert.NilError(t, err)
+
+	env := testenv.NewTestEnv(t)
+	env.GithubURL = srv.URL
+	env.Extra["CHUNK_INSTALL_PATH"] = installPath
+	// A not-due daily check: the upgrade updates factory whatever it last did.
+	seedStoredFactory(t, env)
+	releases := fakereleases.New(t, newVersion, runtime.GOOS, runtime.GOARCH, fakefactory.Script())
+	env.Extra["CHUNK_FACTORY_RELEASES_URL"] = releases.URL
+	return &upgradeFixture{env: env, installPath: installPath, releases: releases}
+}
+
+func (f *upgradeFixture) storedVersion(t *testing.T) string {
+	t.Helper()
+	v, err := os.ReadFile(filepath.Join(f.env.HomeDir, ".local", "share", "chunk", "bin", "factory.version"))
+	assert.NilError(t, err)
+	return string(v)
+}
+
+func (f *upgradeFixture) chunkReplaced(t *testing.T) bool {
+	t.Helper()
+	got, err := os.ReadFile(f.installPath)
+	assert.NilError(t, err)
+	return !bytes.Equal(got, []byte("placeholder"))
+}
+
+func TestUpgradeUpdatesStoredFactory(t *testing.T) {
+	f := newUpgradeFixture(t, "1.0.2-test")
+
+	result := binary.RunCLI(t, []string{"upgrade"}, f.env, f.env.HomeDir)
+
+	assert.Check(t, cmp.Equal(result.ExitCode, 0), "stdout: %s, stderr: %s", result.Stdout, result.Stderr)
+	combined := result.Stdout + result.Stderr
+	assert.Check(t, cmp.Contains(combined, "v9.9.9"), "output: %s", combined)
+	assert.Check(t, cmp.Contains(combined, "Updated factory to 1.0.2-test"), "output: %s", combined)
+	stored := f.storedVersion(t)
+	assert.Check(t, cmp.Equal(stored, "1.0.2-test"))
+	replaced := f.chunkReplaced(t)
+	assert.Check(t, replaced)
+}
+
+func TestUpgradeFactoryUpToDate(t *testing.T) {
+	f := newUpgradeFixture(t, "1.0.1-test")
+
+	result := binary.RunCLI(t, []string{"upgrade"}, f.env, f.env.HomeDir)
+
+	assert.Check(t, cmp.Equal(result.ExitCode, 0), "stdout: %s, stderr: %s", result.Stdout, result.Stderr)
+	combined := result.Stdout + result.Stderr
+	assert.Check(t, cmp.Contains(combined, "factory is up to date (1.0.1-test)"), "output: %s", combined)
+	assert.Check(t, !strings.Contains(combined, "Updated factory"), "output: %s", combined)
+}
+
+func TestUpgradeDoesNotDownloadFactory(t *testing.T) {
+	f := newUpgradeFixture(t, "1.0.2-test")
+	// Nothing stored: a user who never ran factory has not asked for it.
+	err := os.RemoveAll(filepath.Join(f.env.HomeDir, ".local", "share", "chunk", "bin"))
+	assert.NilError(t, err)
+
+	result := binary.RunCLI(t, []string{"upgrade"}, f.env, f.env.HomeDir)
+
+	assert.Check(t, cmp.Equal(result.ExitCode, 0), "stdout: %s, stderr: %s", result.Stdout, result.Stderr)
+	combined := strings.ToLower(result.Stdout + result.Stderr)
+	assert.Check(t, !strings.Contains(combined, "factory"), "output: %s", combined)
+	assert.Check(t, cmp.Equal(len(f.releases.Paths()), 0))
+	replaced := f.chunkReplaced(t)
+	assert.Check(t, replaced)
+}
+
+func TestUpgradeBrewManagedStillUpdatesFactory(t *testing.T) {
+	f := newUpgradeFixture(t, "1.0.2-test")
+	f.env.Extra["CHUNK_INSTALL_PATH"] = "/opt/homebrew/bin/chunk"
+
+	result := binary.RunCLI(t, []string{"upgrade"}, f.env, f.env.HomeDir)
+
+	assert.Check(t, result.ExitCode != 0, "expected non-zero exit for brew-managed install")
+	combined := result.Stdout + result.Stderr
+	assert.Check(t, cmp.Contains(combined, "Updated factory to 1.0.2-test"), "output: %s", combined)
+	assert.Check(t, cmp.Contains(combined, "Homebrew"), "output: %s", combined)
+	stored := f.storedVersion(t)
+	assert.Check(t, cmp.Equal(stored, "1.0.2-test"))
+}
+
+func TestUpgradeFactoryFailureNamesFactory(t *testing.T) {
+	t.Run("factory fails, chunk is still upgraded", func(t *testing.T) {
+		f := newUpgradeFixture(t, "1.0.2-test")
+		// The request comes from another process, so change the knob under the
+		// server's lock.
+		f.releases.Configure(func(s *fakereleases.Server) { s.Corrupt = true })
+		before, err := os.ReadFile(filepath.Join(f.env.HomeDir, ".local", "share", "chunk", "bin", "factory"))
+		assert.NilError(t, err)
+
+		result := binary.RunCLI(t, []string{"upgrade"}, f.env, f.env.HomeDir)
+
+		assert.Check(t, result.ExitCode != 0, "stdout: %s, stderr: %s", result.Stdout, result.Stderr)
+		combined := result.Stdout + result.Stderr
+		assert.Check(t, cmp.Contains(combined, "update factory"), "output: %s", combined)
+		assert.Check(t, cmp.Contains(combined, "checksum mismatch"), "output: %s", combined)
+		stored := f.storedVersion(t)
+		assert.Check(t, cmp.Equal(stored, "1.0.1-test"))
+		after, err := os.ReadFile(filepath.Join(f.env.HomeDir, ".local", "share", "chunk", "bin", "factory"))
+		assert.NilError(t, err)
+		assert.Check(t, cmp.DeepEqual(after, before))
+		replaced := f.chunkReplaced(t)
+		assert.Check(t, replaced, "chunk itself was not upgraded")
+	})
+
+	t.Run("chunk fails, factory is still updated", func(t *testing.T) {
+		f := newUpgradeFixture(t, "1.0.2-test")
+		broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(broken.Close)
+		f.env.GithubURL = broken.URL
+
+		result := binary.RunCLI(t, []string{"upgrade"}, f.env, f.env.HomeDir)
+
+		assert.Check(t, result.ExitCode != 0, "stdout: %s, stderr: %s", result.Stdout, result.Stderr)
+		combined := result.Stdout + result.Stderr
+		assert.Check(t, cmp.Contains(combined, "upgrade chunk"), "output: %s", combined)
+		assert.Check(t, cmp.Contains(combined, "Updated factory to 1.0.2-test"), "output: %s", combined)
+		stored := f.storedVersion(t)
+		assert.Check(t, cmp.Equal(stored, "1.0.2-test"))
+	})
+}
+
+func TestUpgradeBinaryOverrideSkipsFactory(t *testing.T) {
+	f := newUpgradeFixture(t, "1.0.2-test")
+	local := filepath.Join(t.TempDir(), "local-factory")
+	fakefactory.WriteScript(t, local)
+	f.env.Extra["CHUNK_FACTORY_BINARY"] = local
+
+	result := binary.RunCLI(t, []string{"upgrade"}, f.env, f.env.HomeDir)
+
+	assert.Check(t, cmp.Equal(result.ExitCode, 0), "stdout: %s, stderr: %s", result.Stdout, result.Stderr)
+	assert.Check(t, !strings.Contains(strings.ToLower(result.Stdout+result.Stderr), "factory"),
+		"output: %s", result.Stdout+result.Stderr)
+	stored := f.storedVersion(t)
+	assert.Check(t, cmp.Equal(stored, "1.0.1-test"))
+	assert.Check(t, cmp.Equal(len(f.releases.Paths()), 0))
 }

@@ -167,7 +167,7 @@ chunk
 │   ├── install                     # Install zsh completion
 │   └── uninstall                   # Remove zsh completion
 │
-└── upgrade                         # Update to latest version
+└── upgrade                         # Update to latest version, and the stored factory
 ```
 
 ## Behavior Decisions
@@ -793,7 +793,7 @@ chunk
 - The same 24 h cache also holds the daily check of the factory binary chunk manages for the
   `factory` command: when `release.txt` names a version other than the stored one, it is installed
   and one stderr line says to restart a running daemon. The `factory` command runs this check
-  before the command itself, waiting at most 2 seconds for `release.txt`. `CI` and
+  before the command itself, waiting only briefly for `release.txt`. `CI` and
   `CHUNK_NO_UPDATE_CHECK` turn it off, and a failure never fails a command.
 - The notice suggests `brew upgrade chunk` when the running binary resolves into
   a Homebrew prefix, and `chunk upgrade` otherwise. `chunk upgrade` refuses to
