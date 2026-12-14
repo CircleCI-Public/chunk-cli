@@ -14,17 +14,17 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 )
 
-// Config is everything the package reads from the process, gathered once by
-// ConfigFromEnv so the functions that use it take it as an argument and tests
-// build it by hand.
+// Config holds the settings ConfigFromEnv gathers once, so the functions that
+// use them take them as an argument.
 type Config struct {
-	Binary      string        // CHUNK_FACTORY_BINARY: a local build to run; empty to use the stored one
-	ReleasesURL string        // CHUNK_FACTORY_RELEASES_URL: overrides the S3 base, for tests
-	Dir         string        // the directory factory is stored in; tests set a temp dir
-	OS          string        // runtime.GOOS; tests override
-	Arch        string        // runtime.GOARCH; tests override
-	Interactive bool          // stdin and stdout are terminals (term.IsTerminal)
-	Timeout     time.Duration // the whole-download limit, 5 minutes when zero
+	Binary      string        // a local build to run; empty to use the stored one
+	ReleasesURL string        // the base URL releases are fetched from
+	Dir         string        // the directory factory is stored in
+	StateDir    string        // chunk's state directory, where the daily check is cached
+	OS          string        // the platform to download for
+	Arch        string        // the architecture to download for
+	Interactive bool          // stdin and stdout are terminals
+	Timeout     time.Duration // the whole-download limit; zero means the default
 }
 
 const defaultReleasesURL = "https://circleci-binary-releases.s3.amazonaws.com/factory"
@@ -42,7 +42,8 @@ const envBinary = config.EnvChunkFactoryBinary
 func storedPath(dir string) string { return filepath.Join(dir, binaryName) }
 
 // ConfigFromEnv reads the environment once into a Config. An empty Dir means
-// the directory factory is stored in could not be resolved.
+// the directory factory is stored in could not be resolved, and an empty
+// StateDir the same for chunk's state directory.
 func ConfigFromEnv() Config {
 	cfg := Config{
 		Binary:      os.Getenv(config.EnvChunkFactoryBinary),
@@ -56,6 +57,9 @@ func ConfigFromEnv() Config {
 	}
 	if data, err := config.AppData(); err == nil {
 		cfg.Dir = filepath.Join(data, "bin")
+	}
+	if state, err := config.AppState(); err == nil {
+		cfg.StateDir = state
 	}
 	return cfg
 }

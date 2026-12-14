@@ -86,6 +86,14 @@ func (s *Server) SetVersion(v string) {
 	s.version = v
 }
 
+// SetRelease publishes version with binary as its factory binary from now on.
+func (s *Server) SetRelease(version string, binary []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version = version
+	s.binary = binary
+}
+
 // Paths returns the request paths seen so far, in order.
 func (s *Server) Paths() []string {
 	s.mu.Lock()
@@ -106,7 +114,13 @@ func (s *Server) binaryPath() string {
 
 // Sum is the sha256 listed for the binary: of the decoded bytes.
 func (s *Server) Sum() string {
-	sum := sha256.Sum256(s.binary)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return sumOf(s.binary)
+}
+
+func sumOf(binary []byte) string {
+	sum := sha256.Sum256(binary)
 	return hex.EncodeToString(sum[:])
 }
 
@@ -118,6 +132,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	code, hasStatus := s.Status[r.URL.Path]
 	s.paths = append(s.paths, r.URL.Path)
 	version := s.version
+	binary := s.binary
 	isBinary := r.URL.Path == s.binaryPath()
 	failNow := isBinary && k.Fail503Once && !s.failed
 	if failNow {
@@ -149,7 +164,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		_, _ = fmt.Fprint(w, body)
 	case r.URL.Path == "/"+version+"/checksums.txt":
-		body := fmt.Sprintf("%s *%s/%s/factory\n", s.Sum(), s.goos, s.goarch)
+		body := fmt.Sprintf("%s *%s/%s/factory\n", sumOf(binary), s.goos, s.goarch)
 		if k.Checksums != "" {
 			body = k.Checksums
 		}
@@ -164,9 +179,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		content := s.binary
+		content := binary
 		if k.Corrupt {
-			content = append(append([]byte(nil), s.binary...), []byte("\n# corrupted\n")...)
+			content = append(append([]byte(nil), binary...), []byte("\n# corrupted\n")...)
 		}
 		var buf bytes.Buffer
 		gz := gzip.NewWriter(&buf)

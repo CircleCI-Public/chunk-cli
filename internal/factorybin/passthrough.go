@@ -6,16 +6,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
+
+	"github.com/CircleCI-Public/chunk-cli/internal/upgrade"
 )
 
 // Prepare returns the path of the factory binary to run for args. It returns an
 // error, never a path, when there is nothing safe to run. stderr receives
 // chunk's own messages.
-//
-// After a fresh download, and on the first command that has a terminal after
-// one, it runs `<factory> setup` once with the terminal, and writes
-// `factory.setup` whether setup succeeded or not, so a cancelled login is not
-// asked again on every command.
 func Prepare(ctx context.Context, cfg Config, args []string, stderr io.Writer) (string, error) {
 	if cfg.Binary != "" {
 		return checkOverride(cfg.Binary)
@@ -25,6 +23,9 @@ func Prepare(ctx context.Context, cfg Config, args []string, stderr io.Writer) (
 	}
 	_, stored := Stored(cfg.Dir)
 	if stored && (!cfg.Interactive || setupDone(cfg.Dir)) {
+		// Once a day this asks release.txt for a newer factory, and installs it
+		// before running the command, so the command runs the new one.
+		_ = CheckDaily(ctx, cfg, stderr)
 		return storedPath(cfg.Dir), nil
 	}
 	return install(ctx, cfg, stored, args, stderr)
@@ -68,7 +69,14 @@ func download(ctx context.Context, cfg Config, stderr io.Writer) error {
 		return err
 	}
 	_, _ = fmt.Fprintf(stderr, "Setting up factory %s ...\n", version)
-	return Install(ctx, cfg, version)
+	if err := Install(ctx, cfg, version); err != nil {
+		return err
+	}
+	// A first download counts as the day's check.
+	if cfg.StateDir != "" {
+		_ = upgrade.RecordFactoryCheck(cfg.StateDir, version, time.Now())
+	}
+	return nil
 }
 
 // checkOverride accepts a CHUNK_FACTORY_BINARY that is an executable file and

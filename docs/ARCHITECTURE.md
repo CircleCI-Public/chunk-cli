@@ -698,6 +698,20 @@ command with a terminal does it. When the command typed is `factory setup`, chun
 marker. `CHUNK_FACTORY_BINARY` never runs setup. What setup asks for and where it saves it belongs
 to factory, not chunk.
 
+Factory stays current through chunk's daily update check. The same 24-hour cache
+(`update-check.json` in the state directory) holds factory's check beside chunk's, in
+`factory_checked_at` and `factory_version`, and chunk's own writes keep those fields. When the
+check is due (`upgrade.FactoryCheckDue`; off in CI and with `CHUNK_NO_UPDATE_CHECK`) `CheckDaily`
+reads factory's `release.txt` and, if it names a version other than the stored one, installs it
+under the lock and prints one line on stderr that tells the user to restart a running daemon.
+Versions are compared for equality, so a rolled-back release is followed. The check claims the
+short retry window before its request and records the day's check only after one that finished,
+and a failure is logged with `slog.Debug` and otherwise silent. Chunk's own commands run it in a
+goroutine next to chunk's check; the `factory` path execs and so has no process left to do that,
+so `Prepare` runs it first, with a 2-second limit on the `release.txt` request only: the download
+that follows uses the caller's context and `Config.Timeout`. A `CHUNK_FACTORY_BINARY` is never
+updated, and an unresolved `Dir` or `StateDir` turns the daily check off.
+
 All inputs, including both environment variables and the directory, are read once by
 `ConfigFromEnv` into a `Config`; no other function in the package reads the environment.
 

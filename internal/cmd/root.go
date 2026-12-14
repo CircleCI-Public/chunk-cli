@@ -51,7 +51,7 @@ func NewRootCmd(version string, factoryCfg *factorybin.Config) *cobra.Command {
 			if err := setupTelemetry(cmd, version); err != nil {
 				return err
 			}
-			startUpdateCheck(cmd)
+			startUpdateCheck(cmd, factoryCfg)
 			return maybeAutoLaunchDaemon(cmd)
 		},
 		// Telemetry is flushed by ExecuteRoot, not here: cobra skips the
@@ -282,7 +282,12 @@ func skipUpdateCheck(cmd *cobra.Command) bool {
 // startUpdateCheck launches a background goroutine to check for a newer
 // version. The result is sent on a buffered channel stored in the context so
 // printUpdateNotice can read it after the command completes.
-func startUpdateCheck(cmd *cobra.Command) {
+//
+// With a factory config it also starts factory's daily check in a goroutine of
+// its own. That one prints its ready line itself if it finishes first, and is
+// simply cut off if the command exits first: the retry window it claimed lets
+// the next command try again.
+func startUpdateCheck(cmd *cobra.Command, factoryCfg *factorybin.Config) {
 	if skipUpdateCheck(cmd) {
 		return
 	}
@@ -290,6 +295,10 @@ func startUpdateCheck(cmd *cobra.Command) {
 	cmd.SetContext(context.WithValue(cmd.Context(), updateCheckKey{}, ch))
 
 	go func() { ch <- upgrade.Check() }()
+	if factoryCfg != nil {
+		ctx, stderr := cmd.Context(), cmd.ErrOrStderr()
+		go func() { _ = factorybin.CheckDaily(ctx, *factoryCfg, stderr) }()
+	}
 }
 
 // noAutoLaunchCommands lists commands for which the auto-launch daemon check is
