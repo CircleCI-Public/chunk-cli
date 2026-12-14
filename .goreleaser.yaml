@@ -86,6 +86,11 @@ nfpms:
     recommends:
       - bash-completion
     contents:
+      # The package owns the factory link, so removing chunk removes it. For a
+      # symlink, src is the link's target and dst is the link itself.
+      - src: /usr/bin/chunk
+        dst: /usr/bin/factory
+        type: symlink
       - src: ./share/man/man1/chunk.1
         dst: /usr/share/man/man1/chunk.1
         file_info:
@@ -230,6 +235,7 @@ brews:
       system "#{bin}/chunk"
     install: |
       bin.install "chunk"
+      bin.install_symlink "chunk" => "factory"
       man1.install "share/man/man1/chunk.1"
       bash_completion.install "share/bash-completion/completions/chunk"
       zsh_completion.install "share/zsh/site-functions/_chunk"
@@ -247,6 +253,10 @@ homebrew_casks:
     description: "Chunk CLI by CircleCI (preview build)."
     binaries:
       - chunk
+    # binaries cannot name a link target, so the factory link goes in here,
+    # which GoReleaser writes into the cask as it is.
+    custom_block: |
+      binary "chunk", target: "factory"
     manpages:
       - share/man/man1/chunk.1
     completions:
@@ -259,6 +269,9 @@ homebrew_casks:
       first to avoid a clashing symlink:
 
         brew unlink chunk
+
+      Unlinking the chunk formula also frees the factory command, which this
+      preview cask links to chunk too.
 
 # Nix package (for NUR - Nix User Repository)
 nix:
@@ -275,6 +288,7 @@ nix:
     install: |
       mkdir -p $out/bin
       cp chunk $out/bin/
+      ln -s chunk $out/bin/factory
 
 # Metadata for the release
 release:

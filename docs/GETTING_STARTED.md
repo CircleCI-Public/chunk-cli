@@ -14,6 +14,8 @@ It also covers **review prompts** ([below](#review-prompts)) — prompts written
 brew install CircleCI-Public/circleci/chunk
 ```
 
+This installs the `chunk` and `factory` commands. Type `factory ...` to use CircleCI's factory; it stays up to date.
+
 Verify:
 
 ```bash

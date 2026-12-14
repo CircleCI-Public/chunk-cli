@@ -29,6 +29,8 @@ Chunk sidecars fix this by running lightweight microbuilds to validate inside th
 brew install CircleCI-Public/circleci/chunk
 ```
 
+This installs the `chunk` and `factory` commands. Type `factory ...` to use CircleCI's factory; it stays up to date.
+
 ### Windows
 
 Download the latest `chunk-cli_Windows_x86_64.zip` or `chunk-cli_Windows_arm64.zip` from [GitHub Releases](https://github.com/CircleCI-Public/chunk-cli/releases), extract it, and put `chunk.exe` on your `PATH`.

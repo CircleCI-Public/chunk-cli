@@ -32,7 +32,8 @@
 #   VERSION   Specific version to install (e.g. 1.2.3), without a leading "v".
 #             Defaults to the latest non-prerelease. Preview/prerelease builds
 #             are NOT resolved automatically — set VERSION explicitly for those.
-#   DESTDIR   Install directory for the `chunk` binary. Default: /usr/local/bin.
+#   DESTDIR   Install directory for the chunk and factory commands.
+#             Default: /usr/local/bin.
 #   REPO      GitHub "owner/name". Default: CircleCI-Public/chunk-cli.
 #
 # Dependencies: curl, tar, grep, install, and one of sha256sum / shasum.
@@ -129,10 +130,12 @@ install_cli() {
 
 	# --- install, escalating with sudo only if needed -----------------------
 	info "Installing to ${BOLD}${DESTDIR}${RESET}"
+	use_sudo=0
 	if [ -w "${DESTDIR}" ] || { [ ! -e "${DESTDIR}" ] && mkdir -p "${DESTDIR}" 2>/dev/null; }; then
 		install "${SCRATCH}/chunk" "${DESTDIR}/chunk"
 	elif command -v sudo >/dev/null 2>&1; then
 		info "${DESTDIR} is not writable; using sudo"
+		use_sudo=1
 		sudo install "${SCRATCH}/chunk" "${DESTDIR}/chunk"
 	else
 		fail "${DESTDIR} is not writable and sudo is unavailable. Re-run with DESTDIR set to a writable dir."
@@ -140,6 +143,28 @@ install_cli() {
 
 	trap - ERR
 	rm -rf "${SCRATCH}"
+
+	# --- install the `factory` command beside chunk (silent on success) -------
+	# An existing link to chunk is replaced; anything else is left alone.
+	run() { if [ "${use_sudo}" = 1 ]; then sudo "$@"; else "$@"; fi; }
+	link="${DESTDIR}/factory"
+	if [ -L "${link}" ]; then
+		target=$(readlink "${link}")
+		case "${target}" in
+			chunk | "${DESTDIR}/chunk") replace=1 ;;
+			*) replace=0 ;;
+		esac
+	elif [ -e "${link}" ]; then
+		replace=0
+	else
+		replace=1
+	fi
+	if [ "${replace}" = 1 ]; then
+		# -n: an existing link to a directory is replaced, not followed.
+		run ln -sfn chunk "${link}" || fail "Could not create ${link}."
+	else
+		info "${link} already exists; left as it is"
+	fi
 
 	installed="${DESTDIR}/chunk"
 	info "Installed: ${BOLD}v${VERSION}${RESET}"

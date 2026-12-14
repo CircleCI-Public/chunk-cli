@@ -663,57 +663,38 @@ Shared HTTP infrastructure used by `anthropic/`, `circleci/`, and `github/`:
 
 ## Factory binary (`internal/factorybin/`)
 
-`factorybin` manages the factory binary chunk runs when it is invoked as `factory`.
-It is stored at `<AppData>/bin/factory` (`~/.local/share/chunk/bin/factory`, honouring
-`XDG_DATA_HOME`), with the installed version in `<AppData>/bin/factory.version`. Factory
-counts as stored only when the binary is executable and the version file is not empty;
-anything else is downloaded again.
+`factorybin` manages the factory binary chunk runs when it is invoked as `factory`. The
+`factory` command is a symlink to the `chunk` binary that chunk's packages install; chunk tells
+the two apart by the base name of `argv[0]` as invoked, so a link keeps the name and a renamed
+chunk is still chunk. On the `factory` path chunk resolves a binary with `Prepare` and execs it,
+so arguments, stdio and the exit code are factory's own.
 
-Releases come from an S3 bucket (`CHUNK_FACTORY_RELEASES_URL` overrides the base):
+`Prepare` runs, in order of preference, a local build named by `CHUNK_FACTORY_BINARY`, the
+binary stored under chunk's data directory, or a freshly downloaded one. It never returns a path
+to something it has not verified, so a failure is an error rather than a broken exec.
 
-```
-<base>/release.txt                         the current version
-<base>/<version>/checksums.txt             lines of "<sha256> *<os>/<arch>/factory"
-<base>/<version>/<os>/<arch>/factory       the binary, darwin and linux on amd64 and arm64
-```
+Downloads come from a release bucket that names the current version and lists a sha256 per
+platform. `Install` checks the hash of what it reads, writes to a temp file in the same
+directory and renames it into place only after the hash matches, so a failed or killed download
+installs nothing. A file lock on the directory serialises downloads, so commands that start
+together on a machine with no factory (a hook and an MCP server) download once; being an OS
+lock, it is released when a holder dies. A single timeout bounds each request, body included,
+so a hung server cannot hold a hook open.
 
-The binary is served with `Content-Encoding: gzip`, and the sha256 in `checksums.txt` is of the
-decoded bytes. `Install` leaves `Accept-Encoding` to `net/http`, which decodes the stream, and
-hashes what it reads. The download is atomic: it goes to a `factory-*.tmp` file in the same
-directory and is renamed into place only after the hash matches, then `factory.version` is
-written the same way. A failed or killed download installs nothing, and the next download
-removes the leftover temp file. A `flock` on `<AppData>/bin/factory.lock` is held while
-downloading, so commands that start together on a machine with no factory (a hook and an MCP
-server) download once: the others wait, find the binary stored and skip it; being an OS lock,
-a command killed mid-download releases it. One timeout (`Config.Timeout`, 5 minutes) covers each request,
-body included, so a hung server cannot hold a hook open.
+After a download, `factory setup` runs once on the first command that has a terminal, and a
+marker records that it ran whether or not it succeeded, so a cancelled login is not asked again.
+With no terminal nothing runs. What setup asks for belongs to factory, not chunk.
 
-Setup runs once. When factory is first downloaded, or on the first later command, and stdin and
-stdout are terminals (`Config.Interactive`) and `<AppData>/bin/factory.setup` does not exist, chunk
-runs `<factory> setup` with the terminal attached, still holding the lock, and then writes the
-marker whether setup succeeded or not, so a cancelled login is not asked again on every command;
-a failed setup is reported on stderr with a pointer to `factory setup`, and the command still
-runs. With no terminal (a hook, an MCP server) nothing runs and no marker is written, so the first
-command with a terminal does it. When the command typed is `factory setup`, chunk only writes the
-marker. `CHUNK_FACTORY_BINARY` never runs setup. What setup asks for and where it saves it belongs
-to factory, not chunk.
+Factory stays current through chunk's daily update check, which shares chunk's own cache in
+`internal/upgrade`. `CheckDaily` installs the version the bucket names when it differs from the
+stored one (equality, not ordering, so a rolled-back release is followed) and prints one line
+telling the user to restart a running daemon; failures are silent. Chunk's own commands run it
+in a goroutine beside chunk's check; the `factory` path execs and has no process left to do that,
+so `Prepare` runs it first, with a short limit on the version request only. `chunk upgrade`
+updates a stored factory too, but never downloads one that was not there.
 
-Factory stays current through chunk's daily update check. The same 24-hour cache
-(`update-check.json` in the state directory) holds factory's check beside chunk's, in
-`factory_checked_at` and `factory_version`, and chunk's own writes keep those fields. When the
-check is due (`upgrade.FactoryCheckDue`; off in CI and with `CHUNK_NO_UPDATE_CHECK`) `CheckDaily`
-reads factory's `release.txt` and, if it names a version other than the stored one, installs it
-under the lock and prints one line on stderr that tells the user to restart a running daemon.
-Versions are compared for equality, so a rolled-back release is followed. The check claims the
-short retry window before its request and records the day's check only after one that finished,
-and a failure is logged with `slog.Debug` and otherwise silent. Chunk's own commands run it in a
-goroutine next to chunk's check; the `factory` path execs and so has no process left to do that,
-so `Prepare` runs it first, with a 2-second limit on the `release.txt` request only: the download
-that follows uses the caller's context and `Config.Timeout`. A `CHUNK_FACTORY_BINARY` is never
-updated, and an unresolved `Dir` or `StateDir` turns the daily check off.
-
-All inputs, including both environment variables and the directory, are read once by
-`ConfigFromEnv` into a `Config`; no other function in the package reads the environment.
+Settings are read once by `ConfigFromEnv` into a `Config`, which the package's functions take as
+an argument.
 
 ## Error Handling
 
