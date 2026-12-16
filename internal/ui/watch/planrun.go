@@ -242,7 +242,8 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 	if m.newChat != nil {
 		screen = screen.WithChatKey()
 	}
-	screen, cmd := screen.Update(tea.WindowSizeMsg{Width: m.mainWidth(), Height: m.height})
+	col := m.layout().column() // planOpen is not yet set, and the column does not depend on it
+	screen, cmd := screen.Update(tea.WindowSizeMsg{Width: col.Dx(), Height: col.Dy()})
 	m.planSeq++
 	ws := &planWorkspace{screen: screen, store: msg.store, root: msg.root}
 	m.planWorkspaces[m.planSeq] = ws

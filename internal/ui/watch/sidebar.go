@@ -1,10 +1,9 @@
 package watch
 
 import (
-	"strings"
+	"image"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 )
 
 const (
@@ -24,23 +23,39 @@ const (
 	dragChat
 )
 
-func (m Model) sideBySide() bool { return m.chatShown && m.width >= sideBySideFrom }
-
-// sidebarWidth is the chat's column, 0 when it is not beside the screen.
-func (m Model) sidebarWidth() int {
-	if !m.sideBySide() {
-		return 0
-	}
-	return min(max(m.width/3, sidebarMin), sidebarMax)
+// regions is where each part of the screen is drawn, in screen cells.
+type regions struct {
+	header, main, rule, chat image.Rectangle
 }
 
-// mainWidth is the flow list's or plan screen's width: what the sidebar and
-// its rule leave.
-func (m Model) mainWidth() int {
-	if !m.sideBySide() {
-		return m.width
+// column is the header and main together: the column left of the rule.
+func (r regions) column() image.Rectangle { return r.header.Union(r.main) }
+
+// layout is where each region of the screen is drawn, and where a mouse
+// event for it lands. A chat that covers the screen leaves the others empty.
+func (m Model) layout() regions {
+	screen := image.Rect(0, 0, m.width, m.height)
+	switch {
+	case m.chatShown && m.width < sideBySideFrom:
+		return regions{chat: screen}
+	case m.chatShown:
+		side := min(max(m.width/3, sidebarMin), sidebarMax)
+		edge := m.width - side
+		return regions{
+			main: image.Rect(0, 0, edge-1, m.height),
+			rule: image.Rect(edge-1, 0, edge, m.height),
+			chat: image.Rect(edge, 0, m.width, m.height),
+		}.withHeader()
 	}
-	return m.width - m.sidebarWidth() - 1
+	return regions{main: screen}.withHeader()
+}
+
+// withHeader takes one row off the top of main for the header.
+func (r regions) withHeader() regions {
+	body := min(r.main.Min.Y+1, r.main.Max.Y)
+	r.header = image.Rect(r.main.Min.X, r.main.Min.Y, r.main.Max.X, body)
+	r.main = image.Rect(r.main.Min.X, body, r.main.Max.X, r.main.Max.Y)
+	return r
 }
 
 // resize lays the screens out for the terminal and the sidebar: the main
@@ -50,7 +65,9 @@ func (m Model) mainWidth() int {
 func (m Model) resize() (Model, tea.Cmd) {
 	m.drag = dragNone
 	m.frame.Clear()
-	size := tea.WindowSizeMsg{Width: m.mainWidth(), Height: m.height}
+	r := m.layout()
+	col := r.column()
+	size := tea.WindowSizeMsg{Width: col.Dx(), Height: col.Dy()}
 	var cmds []tea.Cmd
 	for key := range m.planWorkspaces {
 		var cmd tea.Cmd
@@ -58,40 +75,17 @@ func (m Model) resize() (Model, tea.Cmd) {
 		cmds = append(cmds, cmd)
 	}
 	if m.flows != nil {
-		// The flow list draws under the dashboard's header.
 		var cmd tea.Cmd
-		*m.flows, cmd = m.flows.Update(tea.WindowSizeMsg{Width: size.Width, Height: max(size.Height-1, 0)})
+		*m.flows, cmd = m.flows.Update(tea.WindowSizeMsg{Width: r.main.Dx(), Height: r.main.Dy()})
 		cmds = append(cmds, cmd)
 	}
-	if m.chatView != nil {
-		w := m.width
-		if m.sideBySide() {
-			w = m.sidebarWidth()
-		}
-		*m.chatView = m.chatView.SetSize(w, m.height)
+	if m.chatView != nil && !r.chat.Empty() {
+		*m.chatView = m.chatView.SetSize(r.chat.Dx(), r.chat.Dy())
 	}
-	if m.chatShown && !m.sideBySide() && !m.chatFocused {
+	if m.chatShown && r.rule.Empty() && !m.chatFocused {
 		var cmd tea.Cmd
 		m, cmd = m.focusChat()
 		cmds = append(cmds, cmd)
 	}
 	return m, tea.Batch(cmds...)
-}
-
-// beside is h rows: each of left's padded or clipped to lw columns, the
-// rule, then right's clipped to rw.
-func beside(left string, lw int, right string, rw, h int, rule string) string {
-	l, r := strings.Split(left, "\n"), strings.Split(right, "\n")
-	rows := make([]string, h)
-	for i := range rows {
-		var a, b string
-		if i < len(l) {
-			a = clip(l[i], lw)
-		}
-		if i < len(r) {
-			b = clip(r[i], rw)
-		}
-		rows[i] = a + strings.Repeat(" ", max(lw-lipgloss.Width(a), 0)) + rule + b
-	}
-	return strings.Join(rows, "\n")
 }

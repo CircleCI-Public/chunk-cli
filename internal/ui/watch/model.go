@@ -5,6 +5,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"image"
 	"os"
 	"strings"
 	"time"
@@ -195,44 +196,70 @@ func (m Model) pingDaemon() tea.Msg {
 }
 
 func (m Model) View() tea.View {
-	if m.chatShown && !m.sideBySide() {
-		v := tea.NewView(m.chatView.Content())
-		v.AltScreen = true
-		// The conversation scrolls with the wheel.
-		v.MouseMode = tea.MouseModeCellMotion
+	r := m.layout()
+	v := m.screenView() // the column, and the window's properties
+	if m.chatShown && r.column().Empty() {
+		// The chat covers the screen: the chat-only view.
 		v.WindowTitle = "chunk — chat"
-		return v
+		v.MouseMode = tea.MouseModeCellMotion // the conversation scrolls with the wheel
 	}
-	v := m.screenView()
-	if m.chatShown {
-		v.Content = beside(v.Content, m.mainWidth(), m.chatView.Content(), m.sidebarWidth(), m.height, m.styles().dim("│"))
-		v.MouseMode = tea.MouseModeCellMotion
+	var layers []*lipgloss.Layer
+	place := func(id, content string, at image.Rectangle) {
+		if at.Empty() {
+			return
+		}
+		layers = append(layers, lipgloss.NewLayer(fit(content, at)).X(at.Min.X).Y(at.Min.Y).ID(id))
 	}
+	place("column", v.Content, r.column())
+	place("rule", strings.TrimSuffix(strings.Repeat(m.styles().dim("│")+"\n", r.rule.Dy()), "\n"), r.rule)
+	if m.chatShown && m.chatView != nil {
+		place("chat", m.chatView.Content(), r.chat)
+	}
+	v.Content = lipgloss.NewCompositor(layers...).Render()
 	return v
 }
 
-// screenView is the plan screen or the flow list, whichever is showing.
+// fit is s with each line clipped to r's width and exactly r's height in lines.
+// lipgloss layers do not clip, so a line wider than its region would spill
+// over the one beside it.
+func fit(s string, r image.Rectangle) string {
+	lines := strings.Split(s, "\n")
+	out := make([]string, r.Dy())
+	for i := range min(len(lines), len(out)) {
+		out[i] = clip(lines[i], r.Dx())
+	}
+	return strings.Join(out, "\n")
+}
+
+// screenView is the column: the plan screen, or the flow list under the
+// header, with the window's properties.
 func (m Model) screenView() tea.View {
+	r := m.layout()
+	col := r.column()
+	var content string
+	title := "chunk — flows"
 	if m.planOpen {
-		v := tea.NewView(m.planScreen.Content())
-		v.AltScreen = true
-		v.MouseMode = tea.MouseModeCellMotion
-		v.WindowTitle = "chunk"
-		return v
+		content = fit(m.planScreen.Content(), col)
+		title = "chunk"
+	} else {
+		var parts []string
+		if !r.header.Empty() {
+			parts = append(parts, fit(m.renderHeader(m.styles()), r.header))
+		}
+		if !r.main.Empty() {
+			list := ""
+			if m.flows != nil {
+				list = m.flows.WithNote(m.note).Content()
+			}
+			parts = append(parts, fit(list, r.main))
+		}
+		content = m.frame.Draw(strings.Join(parts, "\n"))
 	}
-	content := ""
-	if m.flows != nil {
-		content = m.flows.WithNote(m.note).Content()
-	}
-	if m.width > 0 {
-		content = m.renderHeader(m.styles()) + content
-	}
-	content = m.frame.Draw(content)
 	v := tea.NewView(content)
 	v.AltScreen = true
 	// A drag selects within one pane, which the terminal's own selection cannot.
 	v.MouseMode = tea.MouseModeCellMotion
-	v.WindowTitle = "chunk — flows"
+	v.WindowTitle = title
 	return v
 }
 
@@ -247,11 +274,11 @@ func (m Model) renderHeader(st watchStyles) string {
 	}
 	title := st.brand("◆ ") + st.emphasis("chunk") + "  " + st.muted(fmt.Sprintf("%d flow%s", n, plural(n)))
 	right := m.updateTag(st) + m.statusTag(st)
-	w := m.mainWidth()
+	w := m.layout().header.Dx()
 	gap := max(w-lipgloss.Width(title)-lipgloss.Width(right), 1)
 	// Clipped like every other line: one that wraps costs a row the fixed-height
 	// layout never budgeted for.
-	return clip(title+strings.Repeat(" ", gap)+right, w) + "\n"
+	return clip(title+strings.Repeat(" ", gap)+right, w)
 }
 
 // updateTag names a newer release and the command that installs it.

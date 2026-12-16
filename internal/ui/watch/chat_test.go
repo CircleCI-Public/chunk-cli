@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"image"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -552,7 +554,7 @@ func TestADragInTheOpenChatSelectsItsText(t *testing.T) {
 	assert.Assert(t, y >= 0, "the message is not shown")
 	assert.Assert(t, !strings.Contains(m.View().Content, "\x1b[7m"), "text is selected before the drag")
 
-	next, _ := m.Update(tea.MouseClickMsg{X: m.mainWidth() + 1, Y: y, Button: tea.MouseLeft})
+	next, _ := m.Update(tea.MouseClickMsg{X: m.layout().chat.Min.X, Y: y, Button: tea.MouseLeft})
 	next, _ = next.(Model).Update(tea.MouseMotionMsg{X: m.width - 1, Y: y, Button: tea.MouseLeft})
 
 	assert.Check(t, cmp.Contains(next.(Model).View().Content, "\x1b[7m"), "the drag did not select the chat's text")
@@ -590,7 +592,7 @@ func halves(m Model, col int) (left, right string) {
 
 func TestAClickGivesItsPaneTheKeyboard(t *testing.T) {
 	m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
-	edge := m.mainWidth()
+	edge := m.layout().rule.Min.X
 	m = click(t, m, edge, 5) // the rule
 	assert.Check(t, m.chatFocused, "a click on the rule moved the keyboard")
 	m = click(t, m, 5, 5)
@@ -599,10 +601,146 @@ func TestAClickGivesItsPaneTheKeyboard(t *testing.T) {
 	assert.Check(t, m.chatFocused, "a click in the chat did not give it the keyboard")
 }
 
+func TestTheLayoutPlacesEachRegion(t *testing.T) {
+	tests := []struct {
+		name string
+		w, h int
+		chat bool
+		want regions
+	}{
+		{
+			name: "no chat",
+			w:    110,
+			h:    40,
+			want: regions{
+				header: image.Rect(0, 0, 110, 1),
+				main:   image.Rect(0, 1, 110, 40),
+			},
+		},
+		{
+			name: "chat beside",
+			w:    120,
+			h:    40,
+			chat: true,
+			want: regions{
+				header: image.Rect(0, 0, 79, 1),
+				main:   image.Rect(0, 1, 79, 40),
+				rule:   image.Rect(79, 0, 80, 40),
+				chat:   image.Rect(80, 0, 120, 40),
+			},
+		},
+		{
+			name: "the narrowest beside",
+			w:    100,
+			h:    40,
+			chat: true,
+			want: regions{
+				header: image.Rect(0, 0, 63, 1),
+				main:   image.Rect(0, 1, 63, 40),
+				rule:   image.Rect(63, 0, 64, 40),
+				chat:   image.Rect(64, 0, 100, 40),
+			},
+		},
+		{
+			name: "chat covers",
+			w:    99,
+			h:    40,
+			chat: true,
+			want: regions{chat: image.Rect(0, 0, 99, 40)},
+		},
+		{
+			name: "before the first size",
+		},
+		{
+			name: "one row",
+			w:    110,
+			h:    1,
+			want: regions{header: image.Rect(0, 0, 110, 1)},
+		},
+		{
+			name: "one row beside the chat",
+			w:    120,
+			h:    1,
+			chat: true,
+			want: regions{
+				header: image.Rect(0, 0, 79, 1),
+				rule:   image.Rect(79, 0, 80, 1),
+				chat:   image.Rect(80, 0, 120, 1),
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Model{width: tc.w, height: tc.h, chatShown: tc.chat}.layout()
+			// Eq: every empty rectangle is equal.
+			assert.Check(t, got.header.Eq(tc.want.header), "header %v, want %v", got.header, tc.want.header)
+			assert.Check(t, got.main.Eq(tc.want.main), "main %v, want %v", got.main, tc.want.main)
+			assert.Check(t, got.rule.Eq(tc.want.rule), "rule %v, want %v", got.rule, tc.want.rule)
+			assert.Check(t, got.chat.Eq(tc.want.chat), "chat %v, want %v", got.chat, tc.want.chat)
+			assert.Check(t, got.column().Eq(tc.want.header.Union(tc.want.main)))
+		})
+	}
+}
+
+func TestANarrowOrEmptyScreenDrawsAndRoutesNothingOutsideTheScreen(t *testing.T) {
+	// before the first WindowSizeMsg: no layer, no panic, no event delivered
+	m := New().WithConnection(chunkd.Connection{})
+	assert.Check(t, cmp.Equal(m.View().Content, ""))
+	next, _ := m.Update(tea.MouseClickMsg{X: 0, Y: 0, Button: tea.MouseLeft})
+	assert.Check(t, cmp.Equal(next.(Model).drag, dragNone))
+
+	// one row: the header alone, and a click on it starts an unbounded selection
+	m = chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 110, Height: 1})
+	m = next.(Model)
+	assert.Check(t, cmp.Len(strings.Split(screen(m), "\n"), 1))
+	m = drag(m, tea.MouseLeft, 0, 20, 0)
+	assert.Check(t, cmp.Contains(screen(m), "chunk"))
+}
+
+func TestTranslateMovesAMouseEventToAPanesOrigin(t *testing.T) {
+	origin := image.Pt(40, 1)
+
+	got := translate(tea.MouseClickMsg{X: 50, Y: 10, Button: tea.MouseLeft}, origin)
+	assert.Check(t, cmp.DeepEqual(got, tea.MouseClickMsg{X: 10, Y: 9, Button: tea.MouseLeft}))
+
+	got = translate(tea.MouseWheelMsg{X: 3, Y: 0, Button: tea.MouseWheelUp}, origin)
+	assert.Check(t, cmp.DeepEqual(got, tea.MouseWheelMsg{X: 0, Y: 0, Button: tea.MouseWheelUp})) // clamped to 0
+
+	got = translate(tea.PasteMsg{Content: "x"}, origin)
+	assert.Check(t, cmp.DeepEqual(got, tea.PasteMsg{Content: "x"}))
+}
+
+// clipboardOf is the text a command puts on the clipboard, or "" when it
+// puts none.
+func clipboardOf(cmd tea.Cmd) string {
+	if cmd == nil {
+		return ""
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			if got := clipboardOf(c); got != "" {
+				return got
+			}
+		}
+		return ""
+	}
+	// The plan screen's commands come back wrapped as its workspace's.
+	if ws, ok := msg.(workspaceMsg); ok {
+		msg = ws.msg
+	}
+	// The message is tea's own, of an unexported type that is a string.
+	if v := reflect.ValueOf(msg); v.Kind() == reflect.String {
+		return v.String()
+	}
+	return ""
+}
+
 func TestADragStaysWithThePaneItBeganIn(t *testing.T) {
 	t.Run("from the screen", func(t *testing.T) {
 		m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
-		edge := m.mainWidth()
+		edge := m.layout().rule.Min.X
 		next, _ := m.Update(tea.MouseClickMsg{X: 5, Y: 5, Button: tea.MouseLeft})
 		m = next.(Model)
 		assert.Check(t, cmp.Equal(m.drag, dragMain))
@@ -616,7 +754,7 @@ func TestADragStaysWithThePaneItBeganIn(t *testing.T) {
 	t.Run("from the chat over the screen", func(t *testing.T) {
 		c := &fakeChat{entries: []chat.Entry{{Reply: "One question is open."}}}
 		m := openChat(t, chatModel(t, &fakePlans{}, c, twoFlows...))
-		edge := m.mainWidth()
+		edge := m.layout().rule.Min.X
 		y := rowOf(t, m, "One question is open.")
 		next, _ := m.Update(tea.MouseClickMsg{X: edge + 5, Y: y, Button: tea.MouseLeft})
 		next, _ = next.(Model).Update(tea.MouseMotionMsg{X: 2, Y: y, Button: tea.MouseLeft})
@@ -628,7 +766,7 @@ func TestADragStaysWithThePaneItBeganIn(t *testing.T) {
 	})
 	t.Run("hidden mid-drag", func(t *testing.T) {
 		m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
-		edge := m.mainWidth()
+		edge := m.layout().rule.Min.X
 		next, _ := m.Update(tea.MouseClickMsg{X: edge + 5, Y: 5, Button: tea.MouseLeft})
 		m = next.(Model)
 		assert.Check(t, cmp.Equal(m.drag, dragChat))
@@ -641,13 +779,34 @@ func TestADragStaysWithThePaneItBeganIn(t *testing.T) {
 	})
 	t.Run("resized mid-drag", func(t *testing.T) {
 		m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
-		edge := m.mainWidth()
+		edge := m.layout().rule.Min.X
 		next, _ := m.Update(tea.MouseClickMsg{X: edge + 5, Y: 5, Button: tea.MouseLeft})
 		next, _ = next.(Model).Update(tea.WindowSizeMsg{Width: 150, Height: 40})
 		next, _ = next.(Model).Update(tea.MouseReleaseMsg{X: 2, Y: 5, Button: tea.MouseLeft})
 		m = next.(Model)
 		assert.Check(t, cmp.Equal(m.drag, dragNone))
 		assert.Check(t, !strings.Contains(m.chatView.Content(), "\x1b[7m"))
+	})
+	t.Run("a plan beside the chat", func(t *testing.T) {
+		f := &fakePlans{plan: "# Retry uploads\n\n## 1. Outcome\n\nThe flag exists."}
+		m := chatModel(t, f, &fakeChat{}, twoFlows...)
+		m = openFlow(t, m, "p1", "Retry uploads")
+		m = resized(openChat(t, m), 120)
+		m = deliver(t, m, workspaceCmd(m.planKey, m.planScreen.Poll()))
+		assert.Assert(t, m.planOpen && !m.layout().rule.Empty())
+		const line = "The flag exists."
+		y := rowOf(t, m, line)
+		row := strings.Split(screen(m), "\n")[y]
+		before, _, found := strings.Cut(row, line)
+		assert.Assert(t, found)
+		x := utf8.RuneCountInString(before)
+		last := x + utf8.RuneCountInString(line) - 1
+
+		next, _ := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		next, _ = next.(Model).Update(tea.MouseMotionMsg{X: last, Y: y, Button: tea.MouseLeft})
+		_, cmd := next.(Model).Update(tea.MouseReleaseMsg{X: last, Y: y, Button: tea.MouseLeft})
+
+		assert.Check(t, cmp.Equal(clipboardOf(cmd), line))
 	})
 }
 
@@ -664,7 +823,7 @@ func TestAWheelScrollsThePaneUnderThePointer(t *testing.T) {
 	}
 	m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{entries: entries}, flows...))
 	m, _ = pressKey(m, esc)
-	edge := m.mainWidth()
+	edge := m.layout().rule.Min.X
 	wheel := func(m Model, x int, b tea.MouseButton) Model {
 		for range 5 {
 			next, _ := m.Update(tea.MouseWheelMsg{X: x, Y: 10, Button: b})
@@ -733,7 +892,7 @@ func TestADragOverTheFlowsBesideTheChatCopiesThem(t *testing.T) {
 	var copied string
 	m := flowsBesideChat(t, &copied)
 	y := rowOf(t, m, twoFlows[0].Title)
-	m = drag(m, tea.MouseLeft, 0, m.mainWidth()-1, y)
+	m = drag(m, tea.MouseLeft, 0, m.layout().main.Max.X-1, y)
 	assert.Check(t, cmp.Contains(copied, twoFlows[0].Title))
 	assert.Check(t, cmp.Contains(screen(m), textsel.Note(copied)))
 
@@ -748,14 +907,14 @@ func TestADragOverTheFlowsBesideTheChatCopiesThem(t *testing.T) {
 	t.Run("from the chat header copies no flows", func(t *testing.T) {
 		var copied string
 		m := flowsBesideChat(t, &copied)
-		drag(m, tea.MouseLeft, m.mainWidth()+3, 0, 0)
+		drag(m, tea.MouseLeft, m.layout().chat.Min.X+2, 0, 0)
 		assert.Check(t, !strings.Contains(copied, twoFlows[0].Title), "copied %q", copied)
 	})
 	t.Run("a right button copies nothing", func(t *testing.T) {
 		var copied string
 		m := flowsBesideChat(t, &copied)
 		y := rowOf(t, m, twoFlows[0].Title)
-		drag(m, tea.MouseRight, 0, m.mainWidth()-1, y)
+		drag(m, tea.MouseRight, 0, m.layout().main.Max.X-1, y)
 		assert.Check(t, cmp.Equal(copied, ""))
 	})
 }
@@ -766,7 +925,7 @@ func TestTheFlowsHighlightClears(t *testing.T) {
 		var copied string
 		m := flowsBesideChat(t, &copied)
 		y := rowOf(t, m, twoFlows[0].Title)
-		m = drag(m, tea.MouseLeft, 0, m.mainWidth()-1, y)
+		m = drag(m, tea.MouseLeft, 0, m.layout().main.Max.X-1, y)
 		assert.Assert(t, cmp.Contains(m.View().Content, reverse))
 		return m, y
 	}
@@ -856,7 +1015,7 @@ func TestADragOverTheFlowListStaysInOnePane(t *testing.T) {
 			x := list.Min.X + 1
 			if tt.fromPreview {
 				x = preview.Min.X + 2
-				y = headerRows + preview.Min.Y + 1 // the preview's first line
+				y = m.layout().main.Min.Y + preview.Min.Y + 1 // the preview's first line
 			}
 			m = dragAcross(m, x, y, x+tt.dx, y+tt.dy)
 			assert.Check(t, copied != "", "nothing was copied")

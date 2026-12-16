@@ -45,7 +45,7 @@ func (m Model) updateChat(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, handled bool
 	}
 	switch {
 	case key.Matches(msg, k.Unfocus):
-		if m.sideBySide() {
+		if !m.layout().rule.Empty() {
 			return m.focusMain(), nil, true
 		}
 		next, cmd := m.hideChat()
@@ -58,7 +58,7 @@ func (m Model) updateChat(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, handled bool
 		// The question is asked on Flows: beside the chat, or instead of
 		// one that covered the screen.
 		var cmds []tea.Cmd
-		if next.sideBySide() {
+		if !next.layout().rule.Empty() {
 			next = next.focusMain()
 		} else {
 			next, cmd = next.hideChat()
