@@ -240,12 +240,13 @@ func (m Model) overviewKeys(k *keyMap, inOverview bool) {
 	if !inOverview {
 		return
 	}
-	// ↑/↓ move over the rows, and the page keys scroll them.
+	// The move keys go over the rows, and the page keys scroll them.
 	rows := m.overviewRows()
 	k.Up.SetEnabled(len(rows) > 1)
 	k.Down.SetEnabled(len(rows) > 1)
-	k.PageUp.SetEnabled(true)
-	k.PageDown.SetEnabled(true)
+	for _, b := range []*key.Binding{&k.Top, &k.Bottom, &k.PageUp, &k.PageDown, &k.HalfUp, &k.HalfDown} {
+		b.SetEnabled(true)
+	}
 	if m.overviewCursor >= len(rows) {
 		return
 	}

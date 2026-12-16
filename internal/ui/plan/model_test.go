@@ -2690,6 +2690,41 @@ func TestPageKeysScrollTheOverview(t *testing.T) {
 	assert.Check(t, m.overviewView.YOffset() > 0, "pgdn did not scroll")
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyPgUp})
 	assert.Check(t, cmp.Equal(m.overviewView.YOffset(), 0), "pgup did not scroll back")
+	m = drive(t, m, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})
+	half := m.overviewView.YOffset()
+	assert.Check(t, half > 0, "ctrl+d did not scroll")
+	m = drive(t, m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	assert.Check(t, m.overviewView.YOffset() < half, "ctrl+u did not scroll back")
+}
+
+// G and g take the Overview's cursor to its last and first rows.
+func TestOverviewCursorGoesToTheEnds(t *testing.T) {
+	t.Parallel()
+	m, _ := planModel(t)
+	m = refreshed(t, m)
+	assert.Assert(t, cmp.Equal(m.focus, paneOverview))
+	last := len(m.overviewRows()) - 1
+	assert.Assert(t, last > 0, "the Overview needs several rows")
+	m = drive(t, m, press("G"))
+	assert.Check(t, cmp.Equal(m.overviewCursor, last))
+	m = drive(t, m, press("g"))
+	assert.Check(t, cmp.Equal(m.overviewCursor, 0))
+	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnd})
+	assert.Check(t, cmp.Equal(m.overviewCursor, last))
+	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
+	assert.Check(t, cmp.Equal(m.overviewCursor, 0))
+}
+
+// With no rows to go to, G leaves the cursor at 0.
+func TestOverviewCursorStaysWithoutRows(t *testing.T) {
+	t.Parallel()
+	m := idlePlan(t)
+	assert.Assert(t, cmp.Equal(m.focus, paneOverview), "want the Overview to hold the keyboard")
+	assert.Assert(t, m.keys().Bottom.Enabled(), "want G on in the Overview")
+	rows := m.overviewRows()
+	m.overviewCursor = len(rows) + 5
+	m = drive(t, m, tea.KeyPressMsg{Code: 'G', Text: "G"})
+	assert.Check(t, cmp.Equal(m.overviewCursor, max(len(m.overviewRows())-1, 0)))
 }
 
 func TestEnterDoesNotConfirmSendingThePlan(t *testing.T) {

@@ -41,8 +41,18 @@ func (m selectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.cursor < len(m.items)-1 {
 				m.cursor++
 			}
+		case tea.KeyHome:
+			m.cursor = 0
+		case tea.KeyEnd:
+			m.cursor = max(len(m.items)-1, 0)
 		default:
 			s := msg.Text
+			if s == "g" {
+				m.cursor = 0
+			}
+			if s == "G" {
+				m.cursor = max(len(m.items)-1, 0)
+			}
 			if s == "k" && m.cursor > 0 {
 				m.cursor--
 			}

@@ -236,9 +236,9 @@ chunk
   repo's own. Selection never fails a run: an unreachable snapshot API is
   warned about and treated as no match.
 - **Keys in `chunk ui` and `chunk factory plan` follow one set of rules**, so
-  a key means the same thing on both screens. `↑↓←→` and `j k h l` move,
-  `g`/`G` and `home`/`end` go to the top and bottom, `pgup`/`pgdn` page and
-  `ctrl+u`/`ctrl+d` page by half. `enter` goes in or confirms and `esc` goes
+  a key means the same thing on both screens. `↑↓` and `j k` move,
+  `g`/`G` and `home`/`end` go to the first and last, `pgup`/`pgdn` page and
+  `ctrl+u`/`ctrl+d` page by half, on every list and pane. `enter` goes in or confirms and `esc` goes
   back one level, cancelling a comment, selection or prompt first when there is one; `esc` never quits, so where there is nowhere to go back to it does nothing. `q`, wherever no text is being typed, closes the screen: a plan opened from the list goes back to it, and the list, or a screen run on its own, quits. `ctrl+c` always quits, from any screen; where that would drop unsent comments or a request it asks for a second press first. `ctrl+o` shows a chat beside any
   screen, and hides it. A lowercase key is the common action and its
   capital the bigger one (`n` and `N` go to the next and previous comment). Plain letters are never actions while a text
