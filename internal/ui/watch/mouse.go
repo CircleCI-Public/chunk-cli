@@ -92,20 +92,17 @@ const headerRows = 1
 // panes' rows is kept to the pane under it, so that a drag does not take in
 // the pane beside it; one on the header or the footer is not.
 func (m Model) pressFrame(x, y int) Model {
-	if m.flows == nil {
-		m.frame.Press(x, y)
-		return m
+	p := image.Pt(x, y)
+	if m.flows != nil {
+		list, preview := m.flows.Panes()
+		for _, pane := range []image.Rectangle{list, preview} {
+			if pane = pane.Add(image.Pt(0, headerRows)); p.In(pane) {
+				m.frame.PressIn(p, pane)
+				return m
+			}
+		}
 	}
-	list, preview, rows := m.flows.Panes()
-	if y < headerRows || y >= headerRows+rows {
-		m.frame.Press(x, y)
-		return m
-	}
-	pane := list
-	if x >= preview[0] && x < preview[1] {
-		pane = preview
-	}
-	m.frame.PressIn(image.Pt(x, y), image.Rect(pane[0], headerRows, pane[1], headerRows+rows))
+	m.frame.Press(x, y)
 	return m
 }
 

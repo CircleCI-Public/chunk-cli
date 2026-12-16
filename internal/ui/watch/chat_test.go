@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"fmt"
+	"image"
 	"strings"
 	"sync"
 	"testing"
@@ -848,19 +849,82 @@ func TestADragOverTheFlowListStaysInOnePane(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var copied string
 			m := previewedFlows(t, &copied)
-			list, preview, rows := m.flows.Panes()
-			assert.Assert(t, preview[1] > preview[0], "no preview shows")
-			assert.Assert(t, rows > 0)
+			list, preview := m.flows.Panes()
+			assert.Assert(t, !preview.Empty(), "no preview shows")
+			assert.Assert(t, !list.Empty())
 			y := rowOf(t, m, twoFlows[0].Title)
-			x := list[0] + 1
+			x := list.Min.X + 1
 			if tt.fromPreview {
-				x = preview[0] + 2
-				y = headerRows + 1 // the preview's first line
+				x = preview.Min.X + 2
+				y = headerRows + preview.Min.Y + 1 // the preview's first line
 			}
 			m = dragAcross(m, x, y, x+tt.dx, y+tt.dy)
 			assert.Check(t, copied != "", "nothing was copied")
 			assert.Check(t, cmp.Contains(copied, tt.present))
 			assert.Check(t, !strings.Contains(copied, tt.absent), "copied %q", copied)
+		})
+	}
+}
+
+func TestADragOverTheKeysPaneCopiesItsWholeWidth(t *testing.T) {
+	var copied string
+	m := previewedFlows(t, &copied)
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+	y := rowOf(t, m, "↑/↓")
+	m = dragAcross(m, 1, y, m.width-2, y)
+	assert.Check(t, cmp.Contains(copied, "q quit"), "copied %q", copied)
+}
+
+func TestTheFlowListPanesAreWhereContentDrawsThem(t *testing.T) {
+	tests := []struct {
+		name          string
+		w, h          int
+		keys          bool
+		list, preview image.Rectangle
+	}{
+		{
+			name:    "list and preview",
+			w:       110,
+			h:       40,
+			list:    image.Rect(0, 0, 34, 38),
+			preview: image.Rect(34, 0, 110, 38),
+		},
+		{
+			name: "too narrow for a preview",
+			w:    60,
+			h:    40,
+			list: image.Rect(0, 0, 60, 38),
+		},
+		{
+			name: "the keys view",
+			w:    110,
+			h:    40,
+			keys: true,
+			list: image.Rect(0, 0, 110, 38),
+		},
+		{
+			name: "no room for a row",
+			w:    110,
+			h:    4,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
+			next, _ := m.Update(tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
+			m = next.(Model)
+			if tc.keys {
+				m, _ = pressKey(m, tea.KeyPressMsg{Code: '?', Text: "?"})
+			}
+			list, preview := m.flows.Panes()
+			assert.Check(t, list.Eq(tc.list), "list = %v, want %v", list, tc.list)
+			assert.Check(t, preview.Eq(tc.preview), "preview = %v, want %v", preview, tc.preview)
+			if list.Empty() {
+				return
+			}
+			// the panes' top edge is the screen's row 1, under the header
+			top := strings.Split(screen(m), "\n")[1]
+			assert.Check(t, cmp.Equal(ansi.Cut(top, list.Max.X-1, list.Max.X), "╮"), "row 1 = %q", top)
 		})
 	}
 }
