@@ -42,8 +42,7 @@ chunk-cli/
     ├── telemetry/             # Usage telemetry (Segment)
     │   └── receiver/          # Forwards buffered events to Segment (used by receive-telemetry)
     ├── testing/recorder/      # HTTP recorder for tests
-    ├── tui/                   # Terminal UI components (confirm, input, select)
-    ├── ui/                    # Colors, formatting, spinner
+    ├── ui/                    # Colors, formatting, prompts (huh), full-screen TUIs
     ├── upgrade/               # CLI self-upgrade
     ├── validate/              # Validation command logic
     └── chunkd/                # The daemon's API: wire types, client, paths, lifecycle

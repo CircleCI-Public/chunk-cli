@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
 )
@@ -13,82 +14,90 @@ func TestSelectMovementKeys(t *testing.T) {
 	items := []string{"a", "b", "c", "d"}
 	for _, tc := range []struct {
 		name   string
-		items  []string
 		start  int
 		key    tea.KeyPressMsg
 		cursor int
 	}{
 		{
 			name:   "down",
-			items:  items,
 			key:    tea.KeyPressMsg{Code: tea.KeyDown},
 			cursor: 1,
 		},
 		{
 			name:   "j",
-			items:  items,
 			key:    text('j'),
 			cursor: 1,
 		},
 		{
 			name:   "G",
-			items:  items,
 			key:    text('G'),
 			cursor: 3,
 		},
 		{
 			name:   "end",
-			items:  items,
 			key:    tea.KeyPressMsg{Code: tea.KeyEnd},
 			cursor: 3,
 		},
 		{
 			name:  "g",
-			items: items,
 			start: 3,
 			key:   text('g'),
 		},
 		{
 			name:  "home",
-			items: items,
 			start: 3,
 			key:   tea.KeyPressMsg{Code: tea.KeyHome},
 		},
 		{
 			name:   "up",
-			items:  items,
 			start:  2,
 			key:    tea.KeyPressMsg{Code: tea.KeyUp},
 			cursor: 1,
 		},
 		{
 			name:   "k",
-			items:  items,
 			start:  2,
 			key:    text('k'),
 			cursor: 1,
 		},
 		{
-			name: "empty G",
-			key:  text('G'),
-		},
-		{
-			name: "empty end",
-			key:  tea.KeyPressMsg{Code: tea.KeyEnd},
-		},
-		{
-			name: "empty g",
-			key:  text('g'),
-		},
-		{
-			name: "empty home",
-			key:  tea.KeyPressMsg{Code: tea.KeyHome},
+			name:   "/ does not filter",
+			start:  1,
+			key:    text('/'),
+			cursor: 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			m := selectModel{items: tc.items, cursor: tc.start}
-			next, _ := m.Update(tc.key)
-			assert.Check(t, cmp.Equal(next.(selectModel).cursor, tc.cursor))
+			var idx int
+			f := huh.Field(selectField("Pick", items, &idx)).WithKeyMap(promptKeys())
+			f.Focus()
+			press := func(k tea.KeyPressMsg) {
+				m, _ := f.Update(k)
+				f = m.(huh.Field)
+			}
+			for range tc.start {
+				press(tea.KeyPressMsg{Code: tea.KeyDown})
+			}
+			press(tc.key)
+			got, _ := f.(*huh.Select[int]).Hovered()
+			assert.Check(t, cmp.Equal(got, tc.cursor))
 		})
 	}
+}
+
+// With filtering on, `/` would open the filter and `j` would be typed into it.
+func TestSelectSlashLeavesFilterOff(t *testing.T) {
+	text := func(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Text: string(r)} }
+	var idx int
+	f := huh.Field(selectField("Pick", []string{"a", "b", "c", "d"}, &idx)).WithKeyMap(promptKeys())
+	f.Focus()
+	press := func(k tea.KeyPressMsg) {
+		m, _ := f.Update(k)
+		f = m.(huh.Field)
+	}
+	press(tea.KeyPressMsg{Code: tea.KeyDown})
+	press(text('/'))
+	press(text('j'))
+	got, _ := f.(*huh.Select[int]).Hovered()
+	assert.Check(t, cmp.Equal(got, 2))
 }
