@@ -1,6 +1,8 @@
 package watch
 
 import (
+	"image"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/textsel"
@@ -90,7 +92,6 @@ const headerRows = 1
 // panes' rows is kept to the pane under it, so that a drag does not take in
 // the pane beside it; one on the header or the footer is not.
 func (m Model) pressFrame(x, y int) Model {
-	m.inPanes = false
 	if m.flows == nil {
 		m.frame.Press(x, y)
 		return m
@@ -104,8 +105,7 @@ func (m Model) pressFrame(x, y int) Model {
 	if x >= preview[0] && x < preview[1] {
 		pane = preview
 	}
-	m.inPanes = true
-	m.frame.PressIn(x, y, pane[0], pane[1])
+	m.frame.PressIn(image.Pt(x, y), image.Rect(pane[0], headerRows, pane[1], headerRows+rows))
 	return m
 }
 
@@ -114,12 +114,7 @@ func (m Model) pressFrame(x, y int) Model {
 func (m Model) dragOrEndFrame(msg tea.Msg, edge int) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.MouseMotionMsg:
-		y := msg.Y
-		if m.inPanes && m.flows != nil {
-			_, _, rows := m.flows.Panes()
-			y = min(max(y, headerRows), headerRows+rows-1)
-		}
-		m.frame.Move(min(max(msg.X, 0), edge-1), y)
+		m.frame.Move(min(max(msg.X, 0), edge-1), msg.Y)
 	case tea.MouseReleaseMsg:
 		text := m.frame.Release(m.screenView().Content)
 		if text == "" {

@@ -1,6 +1,7 @@
 package textsel_test
 
 import (
+	"image"
 	"strings"
 	"testing"
 
@@ -15,6 +16,8 @@ const (
 	columnLeft  = 13
 	columnRight = 24
 )
+
+var panedBounds = image.Rect(columnLeft, 1, columnRight, 4)
 
 func TestADragOverAFrameCopiesItsTextWithoutBorders(t *testing.T) {
 	frame := "chunk plan / test        3 units\n" +
@@ -32,11 +35,15 @@ func TestADragOverAFrameCopiesItsTextWithoutBorders(t *testing.T) {
 		"left more  │ right more\n" +
 		"left last  │ right last"
 
+	paned := "header row of the frame, which is wide\n" + columns + "\nfooter row of the frame, which is wide"
+
+	columnBounds := image.Rect(columnLeft, 0, columnRight, 3)
+
 	tests := []struct {
 		name         string
 		frame        string
 		release      string
-		bound        bool
+		bounds       image.Rectangle
 		fromX, fromY int
 		toX, toY     int
 		want         string
@@ -85,22 +92,69 @@ func TestADragOverAFrameCopiesItsTextWithoutBorders(t *testing.T) {
 			want:  "hello there",
 		},
 		{
-			name:  "drag down one column of two",
-			frame: columns,
-			bound: true,
-			fromX: columnLeft,
-			toX:   columnRight - 1,
-			toY:   2,
-			want:  "right text\nright more\nright last",
+			name:   "drag down one column of two",
+			frame:  columns,
+			bounds: columnBounds,
+			fromX:  columnLeft,
+			toX:    columnRight - 1,
+			toY:    2,
+			want:   "right text\nright more\nright last",
 		},
 		{
-			name:  "drag down one column, past its edges",
-			frame: columns,
-			bound: true,
-			fromX: columnLeft + 2,
-			fromY: 2,
-			toX:   0,
-			want:  "right text\nright more\nrig",
+			name:   "drag down one column, past its edges",
+			frame:  columns,
+			bounds: columnBounds,
+			fromX:  columnLeft + 2,
+			fromY:  2,
+			toX:    0,
+			want:   "right text\nright more\nrig",
+		},
+		{
+			name:   "drag past the bottom row",
+			frame:  paned,
+			bounds: panedBounds,
+			fromX:  columnLeft,
+			fromY:  1,
+			toX:    columnRight - 1,
+			toY:    4,
+			want:   "right text\nright more\nright last",
+		},
+		{
+			name:   "drag far below the frame",
+			frame:  paned,
+			bounds: panedBounds,
+			fromX:  columnLeft,
+			fromY:  1,
+			toX:    columnRight - 1,
+			toY:    40,
+			want:   "right text\nright more\nright last",
+		},
+		{
+			name:   "drag above the top row",
+			frame:  paned,
+			bounds: panedBounds,
+			fromX:  columnRight - 1,
+			fromY:  3,
+			toX:    columnLeft,
+			toY:    0,
+			want:   "right text\nright more\nright last",
+		},
+		{
+			name:   "drag to a negative row",
+			frame:  paned,
+			bounds: panedBounds,
+			fromX:  columnRight - 1,
+			fromY:  3,
+			toX:    columnLeft,
+			toY:    -5,
+			want:   "right text\nright more\nright last",
+		},
+		{
+			name:  "a press outside every pane stays unbounded",
+			frame: paned,
+			toX:   3,
+			toY:   4,
+			want:  "header row of the frame, which is wide\nleft text   right text\nleft more   right more\nleft last   right last\nfoot",
 		},
 	}
 	for _, tc := range tests {
@@ -110,8 +164,8 @@ func TestADragOverAFrameCopiesItsTextWithoutBorders(t *testing.T) {
 				release = tc.frame
 			}
 			var f textsel.Frame
-			if tc.bound {
-				f.PressIn(tc.fromX, tc.fromY, columnLeft, columnRight)
+			if !tc.bounds.Empty() {
+				f.PressIn(image.Pt(tc.fromX, tc.fromY), tc.bounds)
 			} else {
 				f.Press(tc.fromX, tc.fromY)
 			}
@@ -147,7 +201,7 @@ func TestFrameDrawInAColumnLeavesTheOtherUnhighlighted(t *testing.T) {
 		"left last  │ right last"
 
 	var f textsel.Frame
-	f.PressIn(columnLeft, 0, columnLeft, columnRight)
+	f.PressIn(image.Pt(columnLeft, 0), image.Rect(columnLeft, 0, columnRight, 3))
 	assert.Check(t, f.Move(columnRight+5, 2))
 
 	for i, line := range strings.Split(f.Draw(frame), "\n") {

@@ -99,10 +99,7 @@ type Model struct {
 
 	// frame is the selection over the flow list's drawn frame, and copyText
 	// puts what it holds on the clipboard.
-	frame textsel.Frame
-	// inPanes is whether the frame selection began in the panes' rows, and
-	// so is kept to them.
-	inPanes  bool
+	frame    textsel.Frame
 	copyText func(string) tea.Cmd
 
 	// bottomMargin is how many of the terminal's last rows are left blank, for
