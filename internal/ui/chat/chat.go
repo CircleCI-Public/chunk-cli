@@ -126,6 +126,9 @@ type Model struct {
 
 	// drag is the conversation's text selected with the mouse.
 	drag textsel.Drag
+	// frame is the selection of the rest of the chat's text: the header, the
+	// status line and the input.
+	frame textsel.Frame
 	// note says what was last copied, for noteFor; noteSeq is that
 	// copy's, so an earlier copy's expiry leaves a later note.
 	note    string
@@ -207,6 +210,7 @@ func (m Model) Close() Model {
 	m.seq++
 	m.input.Blur()
 	m.drag.Clear()
+	m.frame.Clear()
 	m.note = ""
 	return m
 }
@@ -228,6 +232,10 @@ func (m Model) Blur() Model {
 
 // SetSize lays the chat out for a w×h screen.
 func (m Model) SetSize(w, h int) Model {
+	// A height change moves the status and input rows, a width change rewraps.
+	if w != m.width || h != m.height {
+		m.frame.Clear()
+	}
 	m.width, m.height = w, h
 	m.input.SetWidth(max(w-borderSize-2*padX, 1))
 	m.view.SetWidth(w)
@@ -323,18 +331,34 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, cmd
 	case tea.MouseClickMsg:
 		m.drag.Clear()
+		m.frame.Clear()
 		m.note = ""
-		if msg.Button == tea.MouseLeft {
-			m.drag.Press(m.pane(), msg.X, msg.Y)
+		if msg.Button != tea.MouseLeft {
+			return m, nil
+		}
+		// An unavailable chat has no conversation, only the frame.
+		if m.reason != "" || !m.drag.Press(m.pane(), msg.X, msg.Y) {
+			m.frame.Press(msg.X, msg.Y)
 		}
 		return m, nil
 	case tea.MouseMotionMsg:
-		if msg.Button == tea.MouseLeft {
-			m.drag.Move(m.pane(), msg.X, msg.Y)
+		if msg.Button != tea.MouseLeft {
+			return m, nil
 		}
+		if m.frame.Held() {
+			// Clamped to the chat, which may sit beside another screen.
+			m.frame.Move(min(max(msg.X, 0), m.width-1), min(max(msg.Y, 0), m.height-1))
+			return m, nil
+		}
+		m.drag.Move(m.pane(), msg.X, msg.Y)
 		return m, nil
 	case tea.MouseReleaseMsg:
-		text := m.drag.Release(m.pane())
+		var text string
+		if m.frame.Held() {
+			text = m.frame.Release(m.Content())
+		} else {
+			text = m.drag.Release(m.pane())
+		}
 		if text == "" {
 			return m, nil
 		}
@@ -388,6 +412,7 @@ func (m Model) polled(msg polledMsg) (Model, tea.Cmd) {
 
 func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	m.drag.Clear()
+	m.frame.Clear()
 	m.note = ""
 	if m.reason != "" {
 		return m, nil
@@ -496,12 +521,12 @@ func (m Model) Content() string {
 			// Wrapped, for a chat in a sidebar narrower than the reason.
 			reason = reason.Width(m.width)
 		}
-		return m.header() + "\n\n" + reason.Render(m.reason)
+		return m.frame.Draw(m.header() + "\n\n" + reason.Render(m.reason))
 	}
 	pad := lipgloss.NewStyle().Padding(0, padX)
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.New(m.dark).VDim.GetForeground()).
 		Padding(0, padX).Width(max(m.width, 1)).Render(m.input.View())
-	return lipgloss.JoinVertical(lipgloss.Left, m.header(), m.drag.Draw(m.pane()), pad.Render(m.status()), box)
+	return m.frame.Draw(lipgloss.JoinVertical(lipgloss.Left, m.header(), m.drag.Draw(m.pane()), pad.Render(m.status()), box))
 }
 
 // NewRenderer is a glamour renderer for the terminal's background that wraps

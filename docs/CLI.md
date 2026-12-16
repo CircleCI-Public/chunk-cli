@@ -603,9 +603,10 @@ chunk
   the conversation, and `ctrl+o` gives it back to the chat; `ctrl+o` in the
   chat hides it, and the screen gets its width back. Below 100 columns the
   chat covers the screen instead, and `esc` hides it. Clicking either side
-  gives it the keyboard, and the wheel scrolls the side under the pointer. Dragging the mouse over the conversation
-  selects its text and puts it on the clipboard when the button is let go, as
-  on a plan's screen, without a message's frame. The line under the
+  gives it the keyboard, and the wheel scrolls the side under the pointer. Dragging the mouse over any text in the chat
+  (the header, the conversation, the status line and the input) selects it and
+  puts it on the clipboard when the button is let go, as on a plan's screen,
+  without the message or box frames. The line under the
   conversation says what was copied for 2 seconds. A key press or a click
   clears the selection. The chunk daemon runs one chat session
   per repository, so every `chunk ui` there shares its conversation, and
