@@ -191,6 +191,15 @@ func TestTheChatSitsBesideTheScreen(t *testing.T) {
 	assertRuleAt(t, m, 63)
 }
 
+// G on Flows selects the last flow, as it does on every list.
+func TestGGoesToTheLastFlow(t *testing.T) {
+	m := chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
+	assert.Assert(t, cmp.Contains(screen(m), "▶ Alpha"))
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: 'G', Text: "G"})
+	assert.Check(t, cmp.Contains(screen(m), "▶ Retry uploads"))
+	assert.Check(t, !strings.Contains(screen(m), "▶ Alpha"))
+}
+
 func TestEscGivesTheScreenTheKeyboardAndLeavesTheChat(t *testing.T) {
 	m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
 	m, _ = pressKey(m, esc)

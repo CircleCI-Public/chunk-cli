@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
@@ -102,6 +103,8 @@ type Model struct {
 	// ask is the ID of the flow a delete question is open about, and
 	// askTitle its title as asked. deleting is the flow the host is deleting.
 	ask, askTitle, deleting string
+	// showKeys is whether every key is listed in place of the panes.
+	showKeys bool
 
 	loaded, listing bool
 	listErr         error
@@ -252,6 +255,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	refreshPreview := false
 	switch msg := msg.(type) {
+	case tea.MouseMsg:
+		// The key list has nothing to click.
+		if m.showKeys {
+			return m, nil
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(msg.Width, 0), max(msg.Height, 0)
 	case tea.BackgroundColorMsg:
@@ -475,33 +483,66 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		return nil
 	}
-	switch msg.String() {
-	case "X":
+	k := m.keys()
+	if m.showKeys {
+		switch {
+		case key.Matches(msg, k.Help) || msg.String() == "esc":
+			m.showKeys = false
+		case key.Matches(msg, k.Quit):
+			return func() tea.Msg { return QuitMsg{} }
+		}
+		return nil
+	}
+	switch {
+	case key.Matches(msg, k.Help):
+		m.showKeys = true
+		return nil
+	case key.Matches(msg, k.Delete):
 		if f, ok := m.selected(); ok && m.deletable() {
 			m.ask, m.askTitle = f.ID, f.Title
 		}
 		return nil
-	case "ctrl+c", "q", "esc":
+	case key.Matches(msg, k.Quit):
 		return func() tea.Msg { return QuitMsg{} }
-	case "enter":
+	case key.Matches(msg, k.Open):
 		if f, ok := m.selected(); ok {
 			return func() tea.Msg { return OpenMsg{ID: f.ID, Title: f.Title} }
 		}
 		return nil
-	case "R":
+	case key.Matches(msg, k.Resume):
 		f, _ := m.selected()
 		if m.resume().Kind == planstate.ResumeClaim {
 			return func() tea.Msg { return ResumeMsg{ID: f.ID, Title: f.Title} }
 		}
 		return nil
-	case "down", "j":
+	case key.Matches(msg, k.Down):
 		m.move(1)
-	case "up", "k":
+	case key.Matches(msg, k.Up):
 		m.move(-1)
-	case "n":
+	case key.Matches(msg, k.PageDown):
+		m.move(m.pageFlows())
+	case key.Matches(msg, k.PageUp):
+		m.move(-m.pageFlows())
+	case key.Matches(msg, k.HalfDown):
+		m.move(max(1, m.pageFlows()/2))
+	case key.Matches(msg, k.HalfUp):
+		m.move(-max(1, m.pageFlows()/2))
+	case key.Matches(msg, k.Bottom):
+		flows, _ := m.visible()
+		m.move(len(flows))
+	case key.Matches(msg, k.Top):
+		flows, _ := m.visible()
+		m.move(-len(flows))
+	case key.Matches(msg, k.New):
 		return func() tea.Msg { return NewMsg{} }
 	}
 	return nil
+}
+
+// pageFlows is how many flows a page moves: half the rows the list shows,
+// since a flow takes two lines.
+func (m Model) pageFlows() int {
+	return max(1, (m.height-len(m.footerLines())-2)/2)
 }
 
 // selected is the selected flow, if the list shows it.

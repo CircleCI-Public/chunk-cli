@@ -2562,8 +2562,9 @@ func TestBackClosesAtOnceAndKeepsWhatIsUnsent(t *testing.T) {
 	m = drive(t, m, press("c"))
 	m = typeText(t, m, "too vague")
 	m = drive(t, m, press("enter"))
-	h := m.keys().Quit.Help()
+	h := m.keys().Back.Help()
 	assert.Check(t, cmp.Equal(h.Key+" "+h.Desc, "esc back"))
+	assert.Check(t, cmp.Equal(m.keys().Quit.Enabled(), false))
 
 	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if got, ok := closedBy(cmd); !ok || got.Approved {
@@ -2572,6 +2573,24 @@ func TestBackClosesAtOnceAndKeepsWhatIsUnsent(t *testing.T) {
 	if len(m.comments) != 1 {
 		t.Errorf("closing dropped the comment: %+v", m.comments)
 	}
+
+	// q on the plan pane goes back at once too, and keeps the comment.
+	m, cmd = m.Update(press("q"))
+	if got, ok := closedBy(cmd); !ok || got.Approved {
+		t.Fatalf("q closed with %+v, %v", got, ok)
+	}
+	if len(m.comments) != 1 {
+		t.Errorf("q dropped the comment: %+v", m.comments)
+	}
+
+	// While a comment is written q is text, not a way out.
+	m = drive(t, m, press("c"))
+	m, cmd = m.Update(press("q"))
+	if _, ok := closedBy(cmd); ok {
+		t.Error("q while commenting closed the screen")
+	}
+	// c reopens the queued comment for editing, so q lands after its text.
+	assert.Check(t, strings.HasSuffix(m.commentInput.Value(), "q"), m.commentInput.Value())
 }
 
 func TestBackEscLeavesWhileAWorkerWorks(t *testing.T) {
@@ -2671,6 +2690,41 @@ func TestPageKeysScrollTheOverview(t *testing.T) {
 	assert.Check(t, m.overviewView.YOffset() > 0, "pgdn did not scroll")
 	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyPgUp})
 	assert.Check(t, cmp.Equal(m.overviewView.YOffset(), 0), "pgup did not scroll back")
+	m = drive(t, m, tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl})
+	half := m.overviewView.YOffset()
+	assert.Check(t, half > 0, "ctrl+d did not scroll")
+	m = drive(t, m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	assert.Check(t, m.overviewView.YOffset() < half, "ctrl+u did not scroll back")
+}
+
+// G and g take the Overview's cursor to its last and first rows.
+func TestOverviewCursorGoesToTheEnds(t *testing.T) {
+	t.Parallel()
+	m, _ := planModel(t)
+	m = refreshed(t, m)
+	assert.Assert(t, cmp.Equal(m.focus, paneOverview))
+	last := len(m.overviewRows()) - 1
+	assert.Assert(t, last > 0, "the Overview needs several rows")
+	m = drive(t, m, press("G"))
+	assert.Check(t, cmp.Equal(m.overviewCursor, last))
+	m = drive(t, m, press("g"))
+	assert.Check(t, cmp.Equal(m.overviewCursor, 0))
+	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnd})
+	assert.Check(t, cmp.Equal(m.overviewCursor, last))
+	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
+	assert.Check(t, cmp.Equal(m.overviewCursor, 0))
+}
+
+// With no rows to go to, G leaves the cursor at 0.
+func TestOverviewCursorStaysWithoutRows(t *testing.T) {
+	t.Parallel()
+	m := idlePlan(t)
+	assert.Assert(t, cmp.Equal(m.focus, paneOverview), "want the Overview to hold the keyboard")
+	assert.Assert(t, m.keys().Bottom.Enabled(), "want G on in the Overview")
+	rows := m.overviewRows()
+	m.overviewCursor = len(rows) + 5
+	m = drive(t, m, tea.KeyPressMsg{Code: 'G', Text: "G"})
+	assert.Check(t, cmp.Equal(m.overviewCursor, max(len(m.overviewRows())-1, 0)))
 }
 
 func TestEnterDoesNotConfirmSendingThePlan(t *testing.T) {
@@ -4474,32 +4528,33 @@ func idlePlan(t *testing.T) Model {
 	return m
 }
 
-// With no host to go back to, esc closes the screen when it has nothing
-// else to do, asking first when that would drop something unsent.
-func TestEscQuitsAScreenWithNoHost(t *testing.T) {
+// With no host to go back to, esc never quits; q closes the screen when no
+// text is being typed, asking first when that would drop something unsent.
+func TestEscNeverQuitsAScreenWithNoHost(t *testing.T) {
 	t.Parallel()
 	m := idlePlan(t)
-	if view := ansi.Strip(m.Content()); !strings.Contains(view, "esc quit") {
-		t.Errorf("the footer does not say esc quits:\n%s", view)
+	m = drive(t, m, press("tab"))
+	view := ansi.Strip(m.Content())
+	if !strings.Contains(view, "q quit") || strings.Contains(view, "esc quit") {
+		t.Errorf("the footer should say q quit, not esc quit:\n%s", view)
 	}
-	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); cmd == nil {
-		t.Fatal("esc with nothing unsent did not quit")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if _, ok := closedBy(cmd); ok {
+		t.Fatal("esc with nothing to cancel closed the screen")
 	}
 
-	m = drive(t, m, press("tab"))
 	m = drive(t, m, press("c"))
 	m = typeText(t, m, "too vague")
 	m = drive(t, m, press("enter"))
-	var cmd tea.Cmd
-	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m, cmd = m.Update(press("q"))
 	if cmd != nil {
-		t.Fatal("esc with an unsent comment quit at once")
+		t.Fatal("q with an unsent comment quit at once")
 	}
-	if view := ansi.Strip(m.Content()); !strings.Contains(view, "1 unsent comment will be lost. Press esc again") {
-		t.Errorf("no warning naming esc about the unsent comment:\n%s", view)
+	if view := ansi.Strip(m.Content()); !strings.Contains(view, "1 unsent comment will be lost. Press q again") {
+		t.Errorf("no warning naming q about the unsent comment:\n%s", view)
 	}
-	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); cmd == nil {
-		t.Error("a second esc did not quit")
+	if _, cmd := m.Update(press("q")); cmd == nil {
+		t.Error("a second q did not quit")
 	}
 }
 
@@ -4541,6 +4596,34 @@ func TestQQuitsFromThePlanOnly(t *testing.T) {
 	if _, ok := closedBy(cmd); !ok {
 		t.Error("q in the plan did not quit")
 	}
+}
+
+func TestQuestionMarkIsTypedWhereTextIs(t *testing.T) {
+	t.Parallel()
+	request := New(context.Background(), newFakeStore(), "")
+	request = drive(t, request, tea.WindowSizeMsg{Width: 140, Height: 40})
+	request = drive(t, request, press("?"))
+	assert.Check(t, cmp.Equal(request.titleInput.Value(), "?"))
+	assert.Check(t, !request.showKeys)
+	request = pressAll(t, request, "tab", "tab", "?")
+	assert.Check(t, cmp.Equal(request.input.Value(), "?"))
+	assert.Check(t, !request.showKeys)
+
+	m := drive(t, idlePlan(t), press("tab"))
+	m = pressAll(t, m, "c", "?")
+	assert.Check(t, !m.showKeys)
+	assert.Check(t, cmp.Contains(m.commentInput.Value(), "?"))
+}
+
+func TestKeyListIsCutToAShortTerminal(t *testing.T) {
+	t.Parallel()
+	m := drive(t, idlePlan(t), tea.WindowSizeMsg{Width: 140, Height: 12})
+	m = drive(t, m, press("tab"))
+	m = drive(t, m, press("?"))
+	assert.Assert(t, m.showKeys)
+	view := ansi.Strip(m.Content())
+	assert.Check(t, cmp.Equal(len(strings.Split(view, "\n")), 12), view)
+	assert.Check(t, cmp.Contains(view, "? close"))
 }
 
 func TestNMovesToThePreviousComment(t *testing.T) {

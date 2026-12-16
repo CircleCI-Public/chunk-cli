@@ -187,10 +187,8 @@ func (m *Model) scrollToCursor() {
 	}
 }
 
-// updateOverviewKey handles a key for the Overview: ↑/↓ move the cursor over
-// its rows, the page keys scroll, enter expands or collapses the row under the
-// cursor or opens a relative, and s sends the queued comments. The plan's own
-// keys do nothing here.
+// updateOverviewKey handles a key for the Overview; overviewKeys says which
+// keys are on. The plan's own keys do nothing here.
 func (m Model) updateOverviewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	k := m.keys()
 	rows := m.overviewRows()
@@ -199,6 +197,16 @@ func (m Model) updateOverviewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.overviewCursor = max(m.overviewCursor-1, 0)
 	case key.Matches(msg, k.Down):
 		m.overviewCursor = max(min(m.overviewCursor+1, len(rows)-1), 0)
+	case key.Matches(msg, k.Top):
+		m.overviewCursor = 0
+	case key.Matches(msg, k.Bottom):
+		m.overviewCursor = max(len(rows)-1, 0)
+	case key.Matches(msg, k.HalfUp):
+		m.overviewView.HalfPageUp()
+		return m, nil
+	case key.Matches(msg, k.HalfDown):
+		m.overviewView.HalfPageDown()
+		return m, nil
 	case key.Matches(msg, k.PageUp):
 		m.overviewView.PageUp()
 		return m, nil

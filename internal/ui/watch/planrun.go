@@ -261,6 +261,7 @@ func (m Model) showFlows() (Model, tea.Cmd) {
 		return m, nil
 	}
 	if ws := m.planWorkspaces[m.planKey]; ws != nil {
+		ws.screen = ws.screen.HideKeys()
 		*m.flows = m.flows.Select(ws.store.ID())
 	}
 	return m, m.flows.Refresh()
@@ -302,6 +303,9 @@ func (m Model) updateWithPlan(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if next, cmd, ok := m.updateChat(msg); ok {
 			return next, cmd
+		}
+		if key.Matches(msg, k.ForceQuit) {
+			return m.forceQuit()
 		}
 		if key.Matches(msg, k.Flows) {
 			return m.showFlows()
@@ -372,6 +376,20 @@ func (m Model) updateWorkspace(key uint64, msg tea.Msg) (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	ws.screen, cmd = ws.screen.Update(msg)
 	return m, workspaceCmd(key, cmd)
+}
+
+// forceQuit is ctrl+c: it quits, or asks for a second press where plans have
+// unsent input. The question is asked on Flows, the only screen that shows
+// the note, with the plan kept behind it.
+func (m Model) forceQuit() (Model, tea.Cmd) {
+	next, cmd := m.quitWithPlans()
+	if !next.confirmPlanQuit || !next.planOpen {
+		return next, cmd
+	}
+	note := next.note
+	next, cmd = next.showFlows()
+	next.note = note
+	return next, cmd
 }
 
 func (m Model) quitWithPlans() (Model, tea.Cmd) {

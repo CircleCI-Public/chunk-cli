@@ -271,6 +271,86 @@ func TestNavigation(t *testing.T) {
 	})
 }
 
+func TestMovementKeys(t *testing.T) {
+	var flows []circleci.Flow
+	for i := range 20 {
+		flows = append(flows, circleci.Flow{ID: fmt.Sprintf("f%02d", i), Title: fmt.Sprintf("Plan %02d", i), State: "refine-proposal", Next: waitHuman, WaitingOn: "human"})
+	}
+	ctrl := func(c rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: c, Mod: tea.ModCtrl} }
+	// Height 14 leaves a page of 5 flows and half a page of 2.
+	for _, tc := range []struct {
+		name string
+		keys []tea.KeyPressMsg
+		want string
+	}{
+		{
+			name: "g",
+			keys: []tea.KeyPressMsg{press('G'), press('g')},
+			want: "f00",
+		},
+		{
+			name: "home",
+			keys: []tea.KeyPressMsg{press('G'), press(tea.KeyHome)},
+			want: "f00",
+		},
+		{
+			name: "G",
+			keys: []tea.KeyPressMsg{press('G')},
+			want: "f19",
+		},
+		{
+			name: "end",
+			keys: []tea.KeyPressMsg{press(tea.KeyEnd)},
+			want: "f19",
+		},
+		{
+			name: "pgdown",
+			keys: []tea.KeyPressMsg{press(tea.KeyPgDown)},
+			want: "f05",
+		},
+		{
+			name: "pgup",
+			keys: []tea.KeyPressMsg{press('G'), press(tea.KeyPgUp)},
+			want: "f14",
+		},
+		{
+			name: "ctrl+d",
+			keys: []tea.KeyPressMsg{ctrl('d')},
+			want: "f02",
+		},
+		{
+			name: "ctrl+u",
+			keys: []tea.KeyPressMsg{press('G'), ctrl('u')},
+			want: "f17",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d := newDriver(t, fixed(flows...), preview)
+				d.send(tea.WindowSizeMsg{Width: 100, Height: 14})
+				d.load()
+				for _, k := range tc.keys {
+					d.send(k)
+					d.step()
+				}
+				open(d, tc.want)
+			})
+		})
+	}
+	t.Run("empty list", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			d := newDriver(t, fixed(), preview)
+			d.send(tea.WindowSizeMsg{Width: 100, Height: 14})
+			d.load()
+			for _, k := range []tea.KeyPressMsg{press('g'), press('G'), press(tea.KeyHome), press(tea.KeyEnd), press(tea.KeyPgUp), press(tea.KeyPgDown), ctrl('u'), ctrl('d'), press('j'), press('k')} {
+				m, cmd := d.m.Update(k)
+				d.m = m
+				assert.Check(t, cmd == nil, "%q did something", k.String())
+			}
+		})
+	})
+}
+
 func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
 	nonANSI := regexp.MustCompile(`\x1b\[(?:[0-9]+;)*[34]8;[25];`)
 	synctest.Test(t, func(t *testing.T) {
@@ -288,14 +368,14 @@ func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
 func TestHostMessages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := newDriver(t, fixed(), preview)
-		// There is no other screen to switch to.
-		for _, key := range []tea.KeyPressMsg{press('2'), press(tea.KeyTab)} {
+		// There is no other screen to switch to, and esc never quits.
+		for _, key := range []tea.KeyPressMsg{press('2'), press(tea.KeyTab), press(tea.KeyEscape)} {
 			_, cmd := d.m.Update(key)
 			assert.Check(t, cmd == nil, "%s did something", key.String())
 		}
 		d.send(press('n'))
 		assert.Check(t, cmp.DeepEqual(d.next(), flowlist.NewMsg{}), "n did not emit NewMsg")
-		for _, key := range []tea.KeyPressMsg{press('q'), press(tea.KeyEscape), {Code: 'c', Mod: tea.ModCtrl}} {
+		for _, key := range []tea.KeyPressMsg{press('q'), {Code: 'c', Mod: tea.ModCtrl}} {
 			d.send(key)
 			assert.Check(t, cmp.DeepEqual(d.next(), flowlist.QuitMsg{}), "%s must ask the host to quit, not tea.Quit", key.String())
 		}
@@ -385,6 +465,10 @@ func TestDelete(t *testing.T) {
 			key:  press('x'),
 		},
 		{
+			name: "?",
+			key:  press('?'),
+		},
+		{
 			name: "ctrl+c",
 			key:  tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl},
 		},
@@ -400,6 +484,22 @@ func TestDelete(t *testing.T) {
 			name: "down",
 			key:  press(tea.KeyDown),
 		},
+		{
+			name: "g",
+			key:  press('g'),
+		},
+		{
+			name: "G",
+			key:  press('G'),
+		},
+		{
+			name: "home",
+			key:  press(tea.KeyHome),
+		},
+		{
+			name: "end",
+			key:  press(tea.KeyEnd),
+		},
 	} {
 		t.Run("cancelled by "+tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -411,6 +511,7 @@ func TestDelete(t *testing.T) {
 				got := d.content()
 				assert.Check(t, !strings.Contains(got, asking), "still asking:\n%s", got)
 				assert.Check(t, cmp.Contains(got, "X delete plan"))
+				assert.Check(t, !strings.Contains(got, "first/last"), "key list shown:\n%s", got)
 				// The selection did not move: X asks about Alpha again.
 				d.send(press('X'))
 				d.send(press('y'))

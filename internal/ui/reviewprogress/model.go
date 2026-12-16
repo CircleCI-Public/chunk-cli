@@ -67,7 +67,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		switch msg.Code {
-		case 'q', tea.KeyEscape:
+		case 'q':
 			m.cancelFn()
 			return m, tea.Quit
 		case 'c':

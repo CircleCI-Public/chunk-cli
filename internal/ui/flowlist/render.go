@@ -32,6 +32,15 @@ func (m Model) Content() string {
 		return strings.Join(fit(footer, m.width, min(len(footer), m.height)), "\n")
 	}
 	h := contentHeight + 2
+	if m.showKeys {
+		h := theme.Help(m.styles, m.width-2)
+		h.ShowAll = true
+		lines := strings.Split(h.View(m.keys()), "\n")
+		body := m.styles.Pane(true, m.width, contentHeight+2, m.styles.Emphasis.Render("keys"),
+			strings.Join(fit(lines, m.width-2, contentHeight), "\n"))
+		rows := append(strings.Split(body, "\n"), footer...)
+		return strings.Join(fit(rows, m.width, m.height), "\n")
+	}
 	left := m.styles.Pane(true, listWidth+2, h, m.styles.Emphasis.Render("flows"),
 		strings.Join(fit(m.listLines(listWidth, contentHeight), listWidth, contentHeight), "\n"))
 	body := left
