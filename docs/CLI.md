@@ -386,7 +386,9 @@ chunk
   the claim changed, the screen shows the error and keeps showing who holds
   the plan. The flow list also offers `X`: it
   deletes the selected plan, its comments and its flow after a y/n question in the footer, where any key but `y` cancels. It is
-  not offered on a plan a session claims.
+  not offered on a plan a session claims. In `chunk ui`, dragging over the
+  flow list selects text within one pane, the flows or the preview, and
+  copies it when the button is released.
 
   The Factory box between Title and Request is the factory the plan is created
   in. It reads `Org default`, which names none, until you change it. The
@@ -451,14 +453,19 @@ chunk
   listed last. A comment on a part since rewritten is listed after the plan,
   naming the part it was on.
 
-  Dragging the mouse over the text of the Overview or the plan
-  selects it and puts it on the clipboard when the button is let go, which
-  the status bar says. The screen takes the mouse from the terminal, so the
-  terminal's own selection does not work on it; this one does the same, a
-  line at a time, and keeps to the text: the plan's cursor and comment bars
-  and the frame of a message are not copied. Dragging past the top or bottom
-  of the pane scrolls it, so more than is in view can be selected, and the
-  wheel scrolls while the selection stays on its text. A key press or a click
+  Dragging the mouse over any text on the screen (the header, the strip,
+  the pane titles, the Overview, the plan, its footer, the new-plan boxes and
+  the status line) selects it and puts it on the clipboard when the button is
+  let go, which the status bar says. The key hints, buttons and tabs are not
+  selected, and a press there does its own work: a press on the action bar's main button
+  sends the comments or approves the plan, a press on a tab switches panes
+  and a press on the confirm prompt's yes confirms. The screen takes the mouse from
+  the terminal, so the terminal's own selection does not work on it; this one
+  does the same, a line at a time, and keeps to the text: the plan's cursor
+  and comment bars, border characters and the frame of a message are not
+  copied. Dragging past the top or bottom of a pane's text scrolls it, so more
+  than is in view can be selected, and the wheel scrolls while the selection
+  stays on its text. A key press or a click
   clears it, as does a change to the text it is on. It copies with the
   terminal's clipboard escape sequence, which many terminals block, and also
   with the machine's clipboard tool (`pbcopy`, `wl-copy`, `xclip`, `xsel` or
@@ -598,9 +605,10 @@ chunk
   the conversation, and `ctrl+o` gives it back to the chat; `ctrl+o` in the
   chat hides it, and the screen gets its width back. Below 100 columns the
   chat covers the screen instead, and `esc` hides it. Clicking either side
-  gives it the keyboard, and the wheel scrolls the side under the pointer. Dragging the mouse over the conversation
-  selects its text and puts it on the clipboard when the button is let go, as
-  on a plan's screen, without a message's frame. The line under the
+  gives it the keyboard, and the wheel scrolls the side under the pointer. Dragging the mouse over any text in the chat
+  (the header, the conversation, the status line and the input) selects it and
+  puts it on the clipboard when the button is let go, as on a plan's screen,
+  without the message or box frames. The line under the
   conversation says what was copied for 2 seconds. A key press or a click
   clears the selection. The chunk daemon runs one chat session
   per repository, so every `chunk ui` there shares its conversation, and

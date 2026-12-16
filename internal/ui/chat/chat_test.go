@@ -452,14 +452,95 @@ func TestDraggingOverTheChatCopiesAMessageWithoutItsFrame(t *testing.T) {
 	assert.Check(t, cmp.Equal(got, "give me a test"))
 }
 
-func TestAPressOnTheHeaderStatusOrInputBeginsNoSelection(t *testing.T) {
-	m := chatWith(t, Entry{Reply: "One question is open."})
-	// The status line is the row under the conversation's last.
-	status := headerRows + m.view.Height()
-	for _, y := range []int{0, status, m.height - 1} {
-		_, got, _ := dragged(m, 3, y, 20, rowOf(t, m, "One question"))
-		assert.Check(t, cmp.Equal(got, ""), "a drag from row %d copied %q", y, got)
+func TestADragOverTheHeaderStatusOrInputCopiesItsText(t *testing.T) {
+	busy := func(t *testing.T) Model {
+		f := &fake{}
+		f.queued(result{u: Update{LogID: "a", Next: 1, Busy: true, Activity: "Reading", Entries: []Entry{{Reply: "One question is open."}}}})
+		m, _ := open(t, newChat(f))
+		return m
 	}
+
+	tests := []struct {
+		name   string
+		model  func(t *testing.T) Model
+		row    string
+		button tea.MouseButton
+		// wholeRow expects the dragged row's own text, which holds row.
+		wholeRow bool
+		want     string
+	}{
+		{
+			name: "header",
+			model: func(t *testing.T) Model {
+				return chatWith(t, Entry{Reply: "One question is open."}).WithPlace("my plan", "")
+			},
+			want: "chat · my plan",
+		},
+		{
+			name: "header without a place",
+			model: func(t *testing.T) Model {
+				return chatWith(t, Entry{Reply: "One question is open."})
+			},
+			want: "chat",
+		},
+		{
+			name: "input",
+			model: func(t *testing.T) Model {
+				return typed(chatWith(t, Entry{Reply: "One question is open."}), "hello there")
+			},
+			row:  "hello there",
+			want: "hello there",
+		},
+		{
+			name:     "status",
+			model:    busy,
+			row:      "Reading",
+			wholeRow: true,
+		},
+		{
+			name: "right button",
+			model: func(t *testing.T) Model {
+				return chatWith(t, Entry{Reply: "One question is open."})
+			},
+			button: tea.MouseRight,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.model(t)
+			y := 0
+			if tc.row != "" {
+				y = rowOf(t, m, tc.row)
+			}
+
+			var copied string
+			if tc.button == tea.MouseRight {
+				m, _ = m.Update(tea.MouseClickMsg{X: 0, Y: y, Button: tc.button})
+				m, _ = m.Update(tea.MouseMotionMsg{X: m.width - 1, Y: y, Button: tc.button})
+				_, cmd := m.Update(tea.MouseReleaseMsg{X: m.width - 1, Y: y, Button: tc.button})
+				copied = clipboardOf(cmd)
+			} else {
+				_, copied, _ = dragged(m, 0, y, m.width-1, y)
+			}
+
+			want := tc.want
+			if tc.wholeRow {
+				want = strings.TrimSpace(strings.Split(content(m), "\n")[y])
+				assert.Check(t, cmp.Contains(copied, tc.row))
+			}
+			assert.Check(t, cmp.Equal(copied, want))
+		})
+	}
+}
+
+func TestADragOverTheReasonCopiesIt(t *testing.T) {
+	m := Unavailable("can't reach the chunk daemon").SetSize(80, 30)
+	m.copyText = tea.SetClipboard
+	y := rowOf(t, m, "can't reach")
+
+	_, copied, _ := dragged(m, 0, y, m.width-1, y)
+
+	assert.Check(t, cmp.Equal(copied, "can't reach the chunk daemon"))
 }
 
 func TestTheChatSelectionIsDrawnAndAKeyOrClickDropsItAndTheNote(t *testing.T) {
@@ -495,6 +576,34 @@ func TestAPollKeepsTheChatSelectionUnlessItsLinesChange(t *testing.T) {
 	assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"), "the selection outlived its text")
 }
 
+func TestAPollOrATickKeepsAHeaderSelection(t *testing.T) {
+	m := chatWith(t, Entry{Reply: "One question is open."}).WithPlace("my plan", "")
+	m, _ = m.Update(press(0, 0))
+	m, _ = m.Update(motion(m.width-1, 0))
+
+	m, _ = m.Update(polledMsg{seq: m.seq, after: 0, update: Update{LogID: m.logID, Next: 1, Entries: []Entry{{Reply: "Something else entirely."}}}})
+	assert.Check(t, cmp.Contains(m.Content(), "\x1b[7m"), "a poll dropped the header selection")
+	m, cmd := m.Update(release(m.width-1, 0))
+
+	assert.Check(t, cmp.Equal(clipboardOf(cmd), "chat · my plan"))
+	assert.Check(t, cmp.Contains(m.Content(), "\x1b[7m"))
+
+	t.Run("spinner tick", func(t *testing.T) {
+		f := &fake{}
+		f.queued(result{u: Update{LogID: "a", Next: 1, Busy: true, Activity: "Reading", Entries: []Entry{{Reply: "One question is open."}}}})
+		m, _ := open(t, newChat(f))
+		m = m.WithPlace("my plan", "")
+		m, _ = m.Update(press(0, 0))
+		m, _ = m.Update(motion(m.width-1, 0))
+
+		m, _ = m.Update(spinMsg{seq: m.seq, tick: m.spin.Tick()})
+		assert.Check(t, cmp.Contains(m.Content(), "\x1b[7m"), "a spinner tick dropped the header selection")
+		_, cmd := m.Update(release(m.width-1, 0))
+
+		assert.Check(t, cmp.Equal(clipboardOf(cmd), "chat · my plan"))
+	})
+}
+
 func TestResizingTheChatDropsASelectionWhoseLinesRewrap(t *testing.T) {
 	long := strings.Repeat("word ", 30)
 	m := chatWith(t, Entry{Reply: long})
@@ -504,6 +613,28 @@ func TestResizingTheChatDropsASelectionWhoseLinesRewrap(t *testing.T) {
 	m = m.SetSize(40, 30)
 
 	assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+
+	t.Run("header", func(t *testing.T) {
+		m := chatWith(t, Entry{Reply: long})
+		m, _ = m.Update(press(0, 0))
+		m, _ = m.Update(motion(5, 0))
+		assert.Assert(t, cmp.Contains(m.Content(), "\x1b[7m"))
+
+		m = m.SetSize(40, 30)
+
+		assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+	})
+
+	t.Run("frame, height only", func(t *testing.T) {
+		m := chatWith(t, Entry{Reply: long})
+		m, _ = m.Update(press(0, 0))
+		m, _ = m.Update(motion(5, 0))
+		assert.Assert(t, cmp.Contains(m.Content(), "\x1b[7m"))
+
+		m = m.SetSize(m.width, m.height+5)
+
+		assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+	})
 }
 
 func TestTheCopyNoteShowsOverTheSpinnerAndEndsOnItsOwn(t *testing.T) {
@@ -546,6 +677,19 @@ func TestClosingTheChatDropsTheSelectionAndTheNote(t *testing.T) {
 
 	assert.Check(t, cmd == nil, "a release after closing copied")
 	assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+
+	t.Run("header", func(t *testing.T) {
+		m := chatWith(t, Entry{Reply: "One question is open."})
+		m, _ = m.Update(press(0, 0))
+		m, _ = m.Update(motion(5, 0))
+		assert.Assert(t, cmp.Contains(m.Content(), "\x1b[7m"))
+
+		m = m.Close()
+		m, cmd := m.Update(release(5, 0))
+
+		assert.Check(t, cmd == nil, "a release after closing copied")
+		assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+	})
 }
 
 func TestRenderMarkdownUsesOnlyTheANSIPalette(t *testing.T) {

@@ -49,6 +49,7 @@ func (m Model) mainWidth() int {
 // covers the screen has the keyboard, so keys never go to a hidden screen.
 func (m Model) resize() (Model, tea.Cmd) {
 	m.drag = dragNone
+	m.frame.Clear()
 	size := tea.WindowSizeMsg{Width: m.mainWidth(), Height: m.height}
 	var cmds []tea.Cmd
 	for key := range m.planWorkspaces {

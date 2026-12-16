@@ -43,8 +43,14 @@ func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 		if msg.Button != tea.MouseLeft {
 			return m, nil
 		}
+		if m.frame.Held() {
+			return m.dragFrame(msg.Mouse()), nil
+		}
 		return m.dragText(msg.Mouse()), nil
 	case tea.MouseReleaseMsg:
+		if m.frame.Held() {
+			return m.endFrame()
+		}
 		return m.endText()
 	}
 	return m, nil
@@ -91,7 +97,7 @@ func (m Model) click(mouse tea.Mouse) (Model, tea.Cmd) {
 	}
 	m.clearText()
 	if m.approving || m.approvingDesign {
-		return m, nil
+		return m.beginFrame(mouse), nil
 	}
 	if m.confirming {
 		return m.clickConfirm(mouse)
@@ -107,17 +113,22 @@ func (m Model) click(mouse tea.Mouse) (Model, tea.Cmd) {
 	// A comment being written keeps the screen until it is saved or
 	// cancelled: a click elsewhere would otherwise throw it away.
 	if m.commenting {
-		return m, nil
+		return m.beginFrame(mouse), nil
 	}
 	switch {
 	case mouse.Y == 0:
-		return m, nil
+		return m.beginFrame(mouse), nil
 	case m.narrow() && mouse.Y == headerRows+stripRows:
 		return m.clickTab(mouse.X)
 	case mouse.Y >= m.height-footerRows:
+		// The key hints and buttons are controls; a status or the
+		// waiting line is text.
+		if m.status != "" || m.moving != nil {
+			return m.beginFrame(mouse), nil
+		}
 		return m.clickBar(mouse)
 	case mouse.Y < m.topRows():
-		return m, nil
+		return m.beginFrame(mouse), nil
 	}
 	var cmd tea.Cmd
 	switch {
@@ -127,7 +138,13 @@ func (m Model) click(mouse tea.Mouse) (Model, tea.Cmd) {
 		m, cmd = m.focusOn(paneOverview)
 	}
 	// The press may also begin a selection of text, if it is dragged.
-	return m.beginText(mouse), cmd
+	m = m.beginText(mouse)
+	if !m.text.drag.Held() && !mouse.Mod.Contains(tea.ModShift) {
+		// The press was outside the text of a pane: its title or border,
+		// the plan's footer or the new plan's boxes.
+		m = m.beginFrame(mouse)
+	}
+	return m, cmd
 }
 
 // clickTab picks the Overview or the plan from the tabs of a narrow screen.

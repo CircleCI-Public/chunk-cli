@@ -27,17 +27,11 @@ func (m Model) Content() string {
 		return ""
 	}
 	footer := m.footerLines()
-	// The panes' top and bottom edges.
-	contentHeight := m.height - len(footer) - 2
+	listWidth, rightWidth, contentHeight := m.layout(len(footer))
 	if contentHeight < 1 {
 		return strings.Join(fit(footer, m.width, min(len(footer), m.height)), "\n")
 	}
 	h := contentHeight + 2
-	listWidth := m.width - 2
-	rightWidth := m.previewWidth()
-	if rightWidth > 0 {
-		listWidth = theme.ListWidth
-	}
 	left := m.styles.Pane(true, listWidth+2, h, m.styles.Emphasis.Render("flows"),
 		strings.Join(fit(m.listLines(listWidth, contentHeight), listWidth, contentHeight), "\n"))
 	body := left
@@ -55,6 +49,32 @@ func (m Model) Content() string {
 	}
 	rows := append(strings.Split(body, "\n"), footer...)
 	return strings.Join(fit(rows, m.width, m.height), "\n")
+}
+
+// layout is the list's text width, the preview's (0 when none shows) and the
+// panes' text height, for a footer of footer lines.
+func (m Model) layout(footer int) (listWidth, rightWidth, contentHeight int) {
+	listWidth = m.width - 2
+	rightWidth = m.previewWidth()
+	if rightWidth > 0 {
+		listWidth = theme.ListWidth
+	}
+	// The panes' top and bottom edges take two rows.
+	return listWidth, rightWidth, m.height - footer - 2
+}
+
+// Panes is the columns [from, to) of the list and preview panes, the preview's empty when none shows,
+// and the rows the panes take at the top of Content.
+func (m Model) Panes() (list, preview [2]int, rows int) {
+	listWidth, rightWidth, contentHeight := m.layout(len(m.footerLines()))
+	list = [2]int{0, listWidth + 2}
+	if rightWidth > 0 {
+		preview = [2]int{listWidth + 2, m.width}
+	}
+	if contentHeight < 1 {
+		return list, preview, 0
+	}
+	return list, preview, contentHeight + 2
 }
 
 // footerLines is the help bar, then the host's note and a list error, each

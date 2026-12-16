@@ -37,6 +37,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/clipboard"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/textsel"
 )
 
 // ReadyToApprove is whether f waits for the developer to approve it:
@@ -337,6 +338,11 @@ type Model struct {
 	// moving is what the screen waits on factory for, or nil when it waits
 	// on nothing.
 	moving *transition
+	// frame is the selection of any text on the screen that is not a pane's
+	// scrolling text (the header, the strip, pane titles and borders, the plan
+	// footer, the new-plan boxes and the status line), drawn over the whole
+	// screen.
+	frame textsel.Frame
 
 	planView viewport.Model
 	// overviewView is the left pane: the title and request before the plan
@@ -683,6 +689,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+		m.frame.Clear()
 		m.layout()
 		return m, nil
 
@@ -1792,7 +1799,7 @@ func (m Model) Content() string {
 		}
 		top += "\n" + m.tabs()
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, top, panes, m.actionBar())
+	return m.frame.Draw(lipgloss.JoinVertical(lipgloss.Left, top, panes, m.actionBar()))
 }
 
 // inputBoxes are the new plan's boxes, each under the pane's log. A box's
