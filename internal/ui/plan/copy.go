@@ -28,6 +28,9 @@ type textDrag struct {
 	// copied is whether the status says what was copied, so that it goes
 	// when the selection does.
 	copied bool
+	// inPanes is whether the frame selection began in the panes' rows, and
+	// so is kept to them.
+	inPanes bool
 }
 
 // textViewAt is the view drawn at screen column x.
@@ -113,9 +116,52 @@ func (m Model) endText() (Model, tea.Cmd) {
 	return m, m.copyText(text)
 }
 
+// beginFrame begins a selection of the screen's text at a press that does nothing else.
+func (m Model) beginFrame(mouse tea.Mouse) Model {
+	m.clearText()
+	m.text.inPanes = false
+	if mouse.Y < m.topRows() || mouse.Y >= m.height-footerRows {
+		m.frame.Press(mouse.X, mouse.Y)
+		return m
+	}
+	// A press in the panes stays in its pane's columns, so that a drag down
+	// the rows does not take in the pane beside it.
+	left, right := 0, m.leftWidth()
+	if m.inPane(mouse.X) == panePlan || m.narrow() {
+		left, right = m.planLeft(), m.planLeft()+m.planWidth()
+	}
+	m.text.inPanes = true
+	m.frame.PressIn(mouse.X, mouse.Y, left, right)
+	return m
+}
+
+// dragFrame extends the frame selection to the pointer, kept inside the screen.
+func (m Model) dragFrame(mouse tea.Mouse) Model {
+	top, bottom := 0, m.height-1
+	if m.text.inPanes {
+		top, bottom = m.topRows(), m.height-footerRows-1
+	}
+	m.frame.Move(min(max(mouse.X, 0), m.width-1), min(max(mouse.Y, top), bottom))
+	return m
+}
+
+// endFrame ends the frame selection and copies its text.
+func (m Model) endFrame(mouse tea.Mouse) (Model, tea.Cmd) {
+	text := m.frame.Release(m.Content())
+	if text == "" {
+		return m, nil
+	}
+	if m.status == "" {
+		m.status = textsel.Note(text)
+		m.text.copied = true
+	}
+	return m, m.copyText(text)
+}
+
 // clearText drops the selection, and the note of having copied it.
 func (m *Model) clearText() {
 	m.text.drag.Clear()
+	m.frame.Clear()
 	if m.text.copied {
 		m.status, m.text.copied = "", false
 	}

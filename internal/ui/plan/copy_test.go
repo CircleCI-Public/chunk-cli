@@ -4,11 +4,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
+
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/textsel"
 )
 
 // clipboardOf is the text a command puts on the clipboard, or "" when it
@@ -17,8 +20,17 @@ func clipboardOf(cmd tea.Cmd) string {
 	if cmd == nil {
 		return ""
 	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			if got := clipboardOf(c); got != "" {
+				return got
+			}
+		}
+		return ""
+	}
 	// The message is tea's own, of an unexported type that is a string.
-	if v := reflect.ValueOf(cmd()); v.Kind() == reflect.String {
+	if v := reflect.ValueOf(msg); v.Kind() == reflect.String {
 		return v.String()
 	}
 	return ""
@@ -96,15 +108,32 @@ func TestDraggingDoesNotCopyThePlansGutter(t *testing.T) {
 
 func TestAClickWithoutADragCopiesNothing(t *testing.T) {
 	t.Parallel()
-	m, _ := planned(t, 140, 40, twoParts)
-	y := rowOf(t, m, "The flag exists.")
-	x := planText(m) + 4
+	tests := []struct {
+		name string
+		at   func(t *testing.T, m Model) (x, y int)
+	}{
+		{
+			name: "pane",
+			at:   func(t *testing.T, m Model) (int, int) { return planText(m) + 4, rowOf(t, m, "The flag exists.") },
+		},
+		{
+			name: "header",
+			at:   func(*testing.T, Model) (int, int) { return 3, 0 },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := planned(t, 140, 40, twoParts)
+			x, y := tt.at(t, m)
+			m, got := dragged(t, m, x, y, x, y)
 
-	m, got := dragged(t, m, x, y, x, y)
-
-	assert.Check(t, cmp.Equal(got, ""))
-	assert.Check(t, cmp.Equal(m.status, ""))
-	assert.Check(t, m.text.drag.Empty())
+			assert.Check(t, cmp.Equal(got, ""))
+			assert.Check(t, cmp.Equal(m.status, ""))
+			assert.Check(t, m.text.drag.Empty())
+			assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+		})
+	}
 }
 
 func TestDraggingOverTheOverviewCopiesTheTextWithoutItsCursor(t *testing.T) {
@@ -134,17 +163,41 @@ func TestTheSelectionIsDrawnOverTheText(t *testing.T) {
 
 func TestAKeyPressDropsTheSelectionAndItsNote(t *testing.T) {
 	t.Parallel()
-	m, _ := planned(t, 140, 40, twoParts)
-	y := rowOf(t, m, "The flag exists.")
-	x := planText(m)
-	m, _ = dragged(t, m, x+4, y, x+7, y)
-	assert.Assert(t, m.status != "")
+	tests := []struct {
+		name string
+		drag func(m Model) Model
+	}{
+		{
+			name: "pane",
+			drag: func(m Model) Model {
+				y := rowOf(t, m, "The flag exists.")
+				x := planText(m)
+				m, _ = dragged(t, m, x+4, y, x+7, y)
+				return m
+			},
+		},
+		{
+			name: "frame",
+			drag: func(m Model) Model {
+				m, _ = dragged(t, m, 1, 0, 20, 0)
+				return m
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := planned(t, 140, 40, twoParts)
+			m = tt.drag(m)
+			assert.Assert(t, m.status != "")
 
-	m = drive(t, m, press("tab"))
+			m = drive(t, m, press("tab"))
 
-	assert.Check(t, m.text.drag.Empty())
-	assert.Check(t, cmp.Equal(m.status, ""))
-	assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+			assert.Check(t, m.text.drag.Empty())
+			assert.Check(t, cmp.Equal(m.status, ""))
+			assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+		})
+	}
 }
 
 func TestAClickDropsTheSelection(t *testing.T) {
@@ -157,6 +210,28 @@ func TestAClickDropsTheSelection(t *testing.T) {
 	m = drive(t, m, click(x, y+2))
 
 	assert.Check(t, m.text.drag.Empty())
+
+	t.Run("a pane press after a frame drag", func(t *testing.T) {
+		t.Parallel()
+		m, _ := planned(t, 140, 40, twoParts)
+		m, _ = dragged(t, m, 1, 0, 20, 0)
+		assert.Assert(t, strings.Contains(strings.Split(m.Content(), "\n")[0], "\x1b[7m"), "the header was not highlighted")
+
+		m = drive(t, m, click(x, y+2))
+
+		assert.Check(t, !strings.Contains(strings.Split(m.Content(), "\n")[0], "\x1b[7m"))
+	})
+	t.Run("a header press after a pane drag", func(t *testing.T) {
+		t.Parallel()
+		m, _ := planned(t, 140, 40, twoParts)
+		m, _ = dragged(t, m, x+4, y, x+7, y)
+		assert.Assert(t, strings.Contains(m.Content(), "\x1b[7mflag"))
+
+		m = drive(t, m, click(1, 0))
+
+		assert.Check(t, m.text.drag.Empty())
+		assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
+	})
 }
 
 func TestTheCopyNoteDoesNotReplaceAStatusThatWasThere(t *testing.T) {
@@ -217,4 +292,191 @@ func TestAShiftClickDoesNotBeginASelectionOfText(t *testing.T) {
 	m = drive(t, m, shift)
 
 	assert.Check(t, !m.text.drag.Held())
+}
+
+func TestDraggingOverTheScreensChromeCopiesItsText(t *testing.T) {
+	t.Parallel()
+	planFocused := func(t *testing.T) Model {
+		m, _ := planned(t, 100, 30, twoParts)
+		return drive(t, m, press("tab"))
+	}
+	tests := []struct {
+		name  string
+		model func(t *testing.T) Model
+		// at is the text of the row the drag goes along, or "" for row 0.
+		at   string
+		row  int
+		want string
+	}{
+		{
+			name:  "the header",
+			model: func(t *testing.T) Model { m, _ := planned(t, 100, 30, twoParts); return m },
+			want:  "chunk plan",
+		},
+		{
+			name:  "the strip",
+			model: func(t *testing.T) Model { m, _ := planned(t, 100, 30, twoParts); return m },
+			row:   1,
+			want:  "Planning",
+		},
+		{
+			name:  "a pane title",
+			model: func(t *testing.T) Model { m, _ := planned(t, 100, 30, twoParts); return m },
+			at:    "Overview",
+			want:  "Overview",
+		},
+		{
+			name:  "the plan footer",
+			model: planFocused,
+			at:    "c to comment",
+			want:  "c to comment on the highlighted part",
+		},
+		{
+			name: "the new plan boxes",
+			model: func(t *testing.T) Model {
+				m := New(t.Context(), newFakeStore(), "plan it")
+				return drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+			},
+			at:   "Title of the plan",
+			want: "Title of the plan",
+		},
+		{
+			name: "the waiting line",
+			model: func(t *testing.T) Model {
+				m, _ := planned(t, 100, 30, twoParts)
+				m.moving = &transition{kind: movingApprove, from: m.state, since: time.Now()}
+				return m
+			},
+			at:   "waiting for factory to start",
+			want: "Plan approved · waiting for factory",
+		},
+		{
+			name: "a press while commenting",
+			model: func(t *testing.T) Model {
+				m, _ := planned(t, 100, 30, twoParts)
+				m.commenting = true
+				return m
+			},
+			at:   "Overview",
+			want: "Overview",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := tt.model(t)
+			y := tt.row
+			if tt.at != "" {
+				y = rowOf(t, m, tt.at)
+			}
+
+			// The footer is the plan pane's; its border is the cell to press.
+			x := 1
+			if tt.name == "the plan footer" {
+				x = m.planLeft()
+			}
+			held, copied := dragged(t, m, x, y, 98, y)
+
+			assert.Check(t, cmp.Contains(copied, tt.want))
+			assert.Check(t, cmp.Equal(held.status, textsel.Note(copied)))
+			assert.Check(t, strings.Contains(held.Content(), "\x1b[7m"))
+		})
+	}
+
+	t.Run("only the left button starts it", func(t *testing.T) {
+		t.Parallel()
+		m, _ := planned(t, 100, 30, twoParts)
+		m = drive(t, m, tea.MouseClickMsg{X: 1, Y: 0, Button: tea.MouseRight})
+		m = drive(t, m, tea.MouseMotionMsg{X: 50, Y: 0, Button: tea.MouseRight})
+		_, cmd := m.Update(tea.MouseReleaseMsg{X: 50, Y: 0, Button: tea.MouseRight})
+
+		assert.Check(t, cmp.Equal(clipboardOf(cmd), ""))
+	})
+}
+
+func TestAFrameSelectionInAPaneStaysInItsColumns(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// from returns the screen column the press is on; the press row is the title row.
+		from func(m Model) int
+		to   func(m Model) int
+		// toRow is the text of the row the drag ends on.
+		toRow   string
+		want    []string
+		wantNot []string
+	}{
+		{
+			name:    "from the plan title down the plan",
+			from:    planText,
+			to:      func(m Model) int { return planText(m) + 20 },
+			toRow:   "The flag exists.",
+			want:    []string{"The flag exists."},
+			wantNot: []string{"Waiting on you"},
+		},
+		{
+			name:    "from the Overview title right into the plan",
+			from:    func(m Model) int { return 3 },
+			to:      func(m Model) int { return planText(m) + 20 },
+			toRow:   "",
+			want:    []string{"Overview"},
+			wantNot: []string{"The flag exists."},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := planned(t, 140, 40, twoParts)
+			titleRow := rowOf(t, m, "Overview")
+			toY := titleRow
+			if tt.toRow != "" {
+				toY = rowOf(t, m, tt.toRow)
+			}
+			before := m.planView.YOffset()
+
+			held, copied := dragged(t, m, tt.from(m), titleRow, tt.to(m), toY)
+
+			for _, w := range tt.want {
+				assert.Check(t, cmp.Contains(copied, w))
+			}
+			for _, w := range tt.wantNot {
+				assert.Check(t, !strings.Contains(copied, w), "copied %q", copied)
+			}
+			assert.Check(t, cmp.Equal(held.planView.YOffset(), before))
+		})
+	}
+}
+
+func TestDraggingOverTheStatusCopiesIt(t *testing.T) {
+	t.Parallel()
+	m, _ := planned(t, 100, 30, twoParts)
+	m.status = warn("Wait for chunk to finish.")
+	y := m.height - footerRows + 1
+
+	held, copied := dragged(t, m, 1, y, 98, y)
+
+	assert.Check(t, cmp.Equal(copied, "Wait for chunk to finish."))
+	assert.Check(t, strings.Contains(held.status, "Wait for chunk"), "the note replaced the status")
+}
+
+func TestDraggingOverTheKeyHintsSelectsNothing(t *testing.T) {
+	t.Parallel()
+	m, _ := planned(t, 100, 30, twoParts)
+	y := m.height - footerRows + 1
+
+	held, copied := dragged(t, m, 1, y, 60, y)
+
+	assert.Check(t, cmp.Equal(copied, ""))
+	assert.Check(t, !strings.Contains(held.Content(), "\x1b[7m"))
+}
+
+func TestResizingDropsAFrameSelection(t *testing.T) {
+	t.Parallel()
+	m, _ := planned(t, 100, 30, twoParts)
+	m, _ = dragged(t, m, 1, 0, 20, 0)
+	assert.Assert(t, strings.Contains(m.Content(), "\x1b[7m"))
+
+	m = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+
+	assert.Check(t, !strings.Contains(m.Content(), "\x1b[7m"))
 }

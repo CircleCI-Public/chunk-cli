@@ -451,14 +451,19 @@ chunk
   listed last. A comment on a part since rewritten is listed after the plan,
   naming the part it was on.
 
-  Dragging the mouse over the text of the Overview or the plan
-  selects it and puts it on the clipboard when the button is let go, which
-  the status bar says. The screen takes the mouse from the terminal, so the
-  terminal's own selection does not work on it; this one does the same, a
-  line at a time, and keeps to the text: the plan's cursor and comment bars
-  and the frame of a message are not copied. Dragging past the top or bottom
-  of the pane scrolls it, so more than is in view can be selected, and the
-  wheel scrolls while the selection stays on its text. A key press or a click
+  Dragging the mouse over any text on the screen (the header, the strip,
+  the pane titles, the Overview, the plan, its footer, the new-plan boxes and
+  the status line) selects it and puts it on the clipboard when the button is
+  let go, which the status bar says. The key hints, buttons and tabs are not
+  selected, and a press there does its own work: a press on the action bar's main button
+  sends the comments or approves the plan, a press on a tab switches panes
+  and a press on the confirm prompt's yes confirms. The screen takes the mouse from
+  the terminal, so the terminal's own selection does not work on it; this one
+  does the same, a line at a time, and keeps to the text: the plan's cursor
+  and comment bars, border characters and the frame of a message are not
+  copied. Dragging past the top or bottom of a pane's text scrolls it, so more
+  than is in view can be selected, and the wheel scrolls while the selection
+  stays on its text. A key press or a click
   clears it, as does a change to the text it is on. It copies with the
   terminal's clipboard escape sequence, which many terminals block, and also
   with the machine's clipboard tool (`pbcopy`, `wl-copy`, `xclip`, `xsel` or
