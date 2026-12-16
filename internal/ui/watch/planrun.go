@@ -172,6 +172,7 @@ func (m Model) planDeleted(msg planDeletedMsg) (Model, tea.Cmd) {
 			if key == m.planKey {
 				m.planScreen = nil
 				m.planOpen, m.flowsOpen = false, true
+				m.frame.Clear()
 			}
 		}
 	}
@@ -200,6 +201,7 @@ func (m Model) openPlanID(id, title string) (tea.Model, tea.Cmd) {
 		if ws.store.ID() == id {
 			m.planKey, m.planScreen = key, &ws.screen
 			m.planOpen, m.flowsOpen = true, false
+			m.frame.Clear()
 			return m, nil
 		}
 	}
@@ -246,12 +248,14 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 	m.planWorkspaces[m.planSeq] = ws
 	m.planKey, m.planScreen = m.planSeq, &ws.screen
 	m.planOpen, m.flowsOpen = true, false
+	m.frame.Clear()
 	return m, workspaceCmd(m.planKey, tea.Batch(screen.Init(), cmd))
 }
 
 // showFlows shows the flow list, with the last plan shown selected.
 func (m Model) showFlows() (Model, tea.Cmd) {
 	m.planOpen, m.flowsOpen = false, true
+	m.frame.Clear()
 	m.note = ""
 	if m.flows == nil {
 		return m, nil
@@ -288,6 +292,7 @@ func (m Model) updateWithPlan(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case flowlist.QuitMsg:
 		return m.quitWithPlans()
 	case tea.KeyPressMsg:
+		m.frame.Clear()
 		k := m.keys()
 		if m.confirmPlanQuit {
 			if key.Matches(msg, k.ForceQuit) {

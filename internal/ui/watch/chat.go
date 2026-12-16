@@ -100,6 +100,7 @@ func (m Model) showChat() (Model, tea.Cmd) {
 func (m Model) hideChat() (Model, tea.Cmd) {
 	*m.chatView = m.chatView.Close()
 	m.chatShown, m.chatFocused = false, false
+	m.frame.Clear()
 	return m.resize()
 }
 

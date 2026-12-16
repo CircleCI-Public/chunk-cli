@@ -16,6 +16,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/flowlist"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/textsel"
 )
 
 var (
@@ -698,4 +699,164 @@ func TestAPasteGoesToThePaneWithTheKeyboard(t *testing.T) {
 		assert.Check(t, cmp.Contains(screen(m), "zz"), "the paste did not reach the new plan's input")
 		assert.Check(t, !strings.Contains(m.chatView.Content(), "zz"), "a paste reached the chat without the keyboard")
 	})
+}
+
+// flowsBesideChat is a dashboard 120 columns wide with the chat beside the
+// flow list, and the copy recorded in *copied.
+func flowsBesideChat(t *testing.T, copied *string) Model {
+	t.Helper()
+	c := &fakeChat{entries: []chat.Entry{{Reply: "chat words"}}}
+	m := resized(openChat(t, chatModel(t, &fakePlans{}, c, twoFlows...)), 120)
+	m.copyText = func(s string) tea.Cmd { *copied = s; return tea.SetClipboard(s) }
+	return m
+}
+
+// drag is m after a button press at (x0, y), motion to (x1, y) and a release.
+func drag(m Model, b tea.MouseButton, x0, x1, y int) Model {
+	next, _ := m.Update(tea.MouseClickMsg{X: x0, Y: y, Button: b})
+	next, _ = next.(Model).Update(tea.MouseMotionMsg{X: x1, Y: y, Button: b})
+	next, _ = next.(Model).Update(tea.MouseReleaseMsg{X: x1, Y: y, Button: b})
+	return next.(Model)
+}
+
+func TestADragOverTheFlowsBesideTheChatCopiesThem(t *testing.T) {
+	var copied string
+	m := flowsBesideChat(t, &copied)
+	y := rowOf(t, m, twoFlows[0].Title)
+	m = drag(m, tea.MouseLeft, 0, m.mainWidth()-1, y)
+	assert.Check(t, cmp.Contains(copied, twoFlows[0].Title))
+	assert.Check(t, cmp.Contains(screen(m), textsel.Note(copied)))
+
+	t.Run("past the divider copies no chat text", func(t *testing.T) {
+		var copied string
+		m := flowsBesideChat(t, &copied)
+		y := rowOf(t, m, twoFlows[0].Title)
+		m = drag(m, tea.MouseLeft, 0, m.width-1, y)
+		assert.Check(t, copied != "")
+		assert.Check(t, !strings.Contains(copied, "chat"), "copied %q", copied)
+	})
+	t.Run("from the chat header copies no flows", func(t *testing.T) {
+		var copied string
+		m := flowsBesideChat(t, &copied)
+		drag(m, tea.MouseLeft, m.mainWidth()+3, 0, 0)
+		assert.Check(t, !strings.Contains(copied, twoFlows[0].Title), "copied %q", copied)
+	})
+	t.Run("a right button copies nothing", func(t *testing.T) {
+		var copied string
+		m := flowsBesideChat(t, &copied)
+		y := rowOf(t, m, twoFlows[0].Title)
+		drag(m, tea.MouseRight, 0, m.mainWidth()-1, y)
+		assert.Check(t, cmp.Equal(copied, ""))
+	})
+}
+
+func TestTheFlowsHighlightClears(t *testing.T) {
+	const reverse = "\x1b[7m"
+	selected := func(t *testing.T) (Model, int) {
+		var copied string
+		m := flowsBesideChat(t, &copied)
+		y := rowOf(t, m, twoFlows[0].Title)
+		m = drag(m, tea.MouseLeft, 0, m.mainWidth()-1, y)
+		assert.Assert(t, cmp.Contains(m.View().Content, reverse))
+		return m, y
+	}
+	t.Run("a resize", func(t *testing.T) {
+		m, _ := selected(t)
+		assert.Check(t, !strings.Contains(resized(m, 120).View().Content, reverse))
+	})
+	t.Run("closing the chat", func(t *testing.T) {
+		m, _ := selected(t)
+		m, _ = m.hideChat()
+		assert.Check(t, !strings.Contains(m.View().Content, reverse))
+	})
+	t.Run("a key press", func(t *testing.T) {
+		var copied string
+		m := flowsBesideChat(t, &copied)
+		y := rowOf(t, m, twoFlows[0].Title)
+		next, _ := m.Update(tea.MouseClickMsg{X: 0, Y: y, Button: tea.MouseLeft})
+		next, _ = next.(Model).Update(tea.MouseMotionMsg{X: 10, Y: y, Button: tea.MouseLeft})
+		m = next.(Model)
+		assert.Assert(t, cmp.Contains(m.View().Content, reverse))
+		m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyDown})
+		assert.Check(t, !strings.Contains(m.View().Content, reverse))
+	})
+	t.Run("opening the plan", func(t *testing.T) {
+		m, _ := selected(t)
+		m = openFlow(t, m, twoFlows[0].ID, twoFlows[0].Title)
+		assert.Check(t, !strings.Contains(m.View().Content, reverse))
+		m, _ = pressKey(m, tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+		assert.Check(t, !strings.Contains(m.View().Content, reverse))
+	})
+}
+
+// previewedFlows is a dashboard with no chat, on a flow list with the first
+// flow previewed beside it, and the copy recorded in *copied.
+func previewedFlows(t *testing.T, copied *string) Model {
+	t.Helper()
+	m := chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
+	m.copyText = func(s string) tea.Cmd { *copied = s; return tea.SetClipboard(s) }
+	return m
+}
+
+// dragAcross is m after a left press at (x0, y0), motion to (x1, y1) and a release.
+func dragAcross(m Model, x0, y0, x1, y1 int) Model {
+	next, _ := m.Update(tea.MouseClickMsg{X: x0, Y: y0, Button: tea.MouseLeft})
+	next, _ = next.(Model).Update(tea.MouseMotionMsg{X: x1, Y: y1, Button: tea.MouseLeft})
+	next, _ = next.(Model).Update(tea.MouseReleaseMsg{X: x1, Y: y1, Button: tea.MouseLeft})
+	return next.(Model)
+}
+
+func TestADragOverTheFlowListStaysInOnePane(t *testing.T) {
+	tests := []struct {
+		name string
+		// fromPreview is whether the press is in the preview pane, rather than the list.
+		fromPreview bool
+		// dx and dy are how far the drag goes, in columns and rows.
+		dx int
+		dy int
+		// absent is text of the other pane, which the copy must not hold.
+		absent string
+		// present is text of the pressed pane, which the copy holds.
+		present string
+	}{
+		{
+			name:    "from the list, down and right",
+			dx:      60,
+			dy:      4,
+			absent:  "Loading preview",
+			present: twoFlows[0].Title,
+		},
+		{
+			name:        "from the preview, down and left",
+			fromPreview: true,
+			dx:          -60,
+			dy:          4,
+			absent:      twoFlows[0].Title,
+			present:     "Loading preview",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var copied string
+			m := previewedFlows(t, &copied)
+			list, preview, rows := m.flows.Panes()
+			assert.Assert(t, preview[1] > preview[0], "no preview shows")
+			assert.Assert(t, rows > 0)
+			y := rowOf(t, m, twoFlows[0].Title)
+			x := list[0] + 1
+			if tt.fromPreview {
+				x = preview[0] + 2
+				y = headerRows + 1 // the preview's first line
+			}
+			m = dragAcross(m, x, y, x+tt.dx, y+tt.dy)
+			assert.Check(t, copied != "", "nothing was copied")
+			assert.Check(t, cmp.Contains(copied, tt.present))
+			assert.Check(t, !strings.Contains(copied, tt.absent), "copied %q", copied)
+		})
+	}
+}
+
+func TestTheFlowListReportsTheMouseWithNoChat(t *testing.T) {
+	m := chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
+	assert.Check(t, m.View().MouseMode == tea.MouseModeCellMotion)
 }

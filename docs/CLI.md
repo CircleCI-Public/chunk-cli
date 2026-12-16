@@ -386,7 +386,9 @@ chunk
   the claim changed, the screen shows the error and keeps showing who holds
   the plan. The flow list also offers `X`: it
   deletes the selected plan, its comments and its flow after a y/n question in the footer, where any key but `y` cancels. It is
-  not offered on a plan a session claims.
+  not offered on a plan a session claims. In `chunk ui`, dragging over the
+  flow list selects text within one pane, the flows or the preview, and
+  copies it when the button is released.
 
   The Factory box between Title and Request is the factory the plan is created
   in. It reads `Org default`, which names none, until you change it. The

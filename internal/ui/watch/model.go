@@ -15,8 +15,10 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/chunkd"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/clipboard"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/flowlist"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/plan"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/textsel"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
 	"github.com/CircleCI-Public/chunk-cli/internal/upgrade"
 )
@@ -95,6 +97,14 @@ type Model struct {
 	drag    dragPane
 	newChat func() chat.Model
 
+	// frame is the selection over the flow list's drawn frame, and copyText
+	// puts what it holds on the clipboard.
+	frame textsel.Frame
+	// inPanes is whether the frame selection began in the panes' rows, and
+	// so is kept to them.
+	inPanes  bool
+	copyText func(string) tea.Cmd
+
 	// bottomMargin is how many of the terminal's last rows are left blank, for
 	// a terminal that reports more rows than it shows.
 	bottomMargin int
@@ -106,6 +116,7 @@ func New() Model {
 		hasDarkBG:      lipgloss.HasDarkBackground(os.Stdin, os.Stdout),
 		conn:           chunkd.CurrentConnection(),
 		planWorkspaces: make(map[uint64]*planWorkspace),
+		copyText:       clipboard.Copy,
 	}
 }
 
@@ -219,8 +230,11 @@ func (m Model) screenView() tea.View {
 	if m.width > 0 {
 		content = m.renderHeader(m.styles()) + content
 	}
+	content = m.frame.Draw(content)
 	v := tea.NewView(content)
 	v.AltScreen = true
+	// A drag selects within one pane, which the terminal's own selection cannot.
+	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = "chunk — flows"
 	return v
 }

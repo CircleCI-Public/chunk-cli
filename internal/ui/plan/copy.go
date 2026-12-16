@@ -146,7 +146,7 @@ func (m Model) dragFrame(mouse tea.Mouse) Model {
 }
 
 // endFrame ends the frame selection and copies its text.
-func (m Model) endFrame(mouse tea.Mouse) (Model, tea.Cmd) {
+func (m Model) endFrame() (Model, tea.Cmd) {
 	text := m.frame.Release(m.Content())
 	if text == "" {
 		return m, nil

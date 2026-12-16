@@ -49,7 +49,7 @@ func (m Model) updateMouse(msg tea.MouseMsg) (Model, tea.Cmd) {
 		return m.dragText(msg.Mouse()), nil
 	case tea.MouseReleaseMsg:
 		if m.frame.Held() {
-			return m.endFrame(msg.Mouse())
+			return m.endFrame()
 		}
 		return m.endText()
 	}
