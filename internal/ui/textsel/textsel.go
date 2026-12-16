@@ -8,6 +8,7 @@
 package textsel
 
 import (
+	"math"
 	"slices"
 	"strings"
 
@@ -57,6 +58,23 @@ func (s *Selection) Clear() {
 // has not left the cell it began on.
 func (s Selection) Empty() bool {
 	return !s.begun || s.anchor == s.head
+}
+
+// cut keeps the selection to the lines up to lastLine: an end past it moves
+// to the end of that line, and a selection that starts past it is cleared.
+func (s *Selection) cut(lastLine int) {
+	if s.Empty() {
+		return
+	}
+	if lo, _ := s.bounds(); lo.Line > lastLine || lastLine < 0 {
+		s.Clear()
+		return
+	}
+	for _, p := range []*Point{&s.anchor, &s.head} {
+		if p.Line > lastLine {
+			*p = Point{Line: lastLine, Col: math.MaxInt32}
+		}
+	}
 }
 
 // Keep clears the selection unless the lines it covers are the same in
