@@ -54,6 +54,7 @@ func newSidecarCmd() *cobra.Command {
 	cmd.AddCommand(newSidecarForgetCmd())
 	cmd.AddCommand(newSidecarSnapshotCmd())
 	cmd.AddCommand(newSidecarSetupCmd())
+	cmd.AddCommand(newSidecarBuildEnvCmd())
 
 	return cmd
 }

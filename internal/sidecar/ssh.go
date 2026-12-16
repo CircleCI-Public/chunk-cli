@@ -198,49 +198,54 @@ func setSessionEnv(sess *ssh.Session, vars map[string]string) error {
 }
 
 // ExecOverSSH connects to the sidecar via SSH-over-TLS and executes a command.
-func ExecOverSSH(ctx context.Context, session *Session, command string, stdin io.Reader, envVars map[string]string) (_ *ExecResult, err error) {
-	client, err := dialSSH(ctx, session)
-	if err != nil {
-		return nil, err
-	}
-	defer closer.ErrorHandler(client, &err)
-
-	sess, err := client.NewSession()
-	if err != nil {
-		return nil, fmt.Errorf("ssh session: %w", err)
-	}
-	defer func() { _ = sess.Close() }()
-
-	if err := setSessionEnv(sess, envVars); err != nil {
-		return nil, err
-	}
-
+func ExecOverSSH(ctx context.Context, session *Session, command string, stdin io.Reader, envVars map[string]string) (*ExecResult, error) {
 	var stdout, stderr bytes.Buffer
-	sess.Stdout = &stdout
-	sess.Stderr = &stderr
-
-	if stdin != nil {
-		sess.Stdin = stdin
+	exitCode, signal, err := StreamOverSSH(ctx, session, command, stdin, envVars, &stdout, &stderr)
+	if err != nil {
+		return nil, err
 	}
-
-	exitCode := 0
-	signal := ""
-	if err := sess.Run(command); err != nil {
-		var exitErr *ssh.ExitError
-		if errors.As(err, &exitErr) {
-			exitCode = exitErr.ExitStatus()
-			signal = exitErr.Signal()
-		} else {
-			return nil, fmt.Errorf("ssh exec: %w", err)
-		}
-	}
-
 	return &ExecResult{
 		Stdout:   stdout.String(),
 		Stderr:   stderr.String(),
 		ExitCode: exitCode,
 		Signal:   signal,
 	}, nil
+}
+
+// StreamOverSSH runs command on the sidecar like ExecOverSSH, but writes its
+// output to stdout and stderr as it arrives rather than buffering it, for
+// commands that run long enough that the user wants to watch them.
+func StreamOverSSH(ctx context.Context, session *Session, command string, stdin io.Reader, envVars map[string]string, stdout, stderr io.Writer) (exitCode int, signal string, err error) {
+	client, err := dialSSH(ctx, session)
+	if err != nil {
+		return 0, "", err
+	}
+	defer closer.ErrorHandler(client, &err)
+
+	sess, err := client.NewSession()
+	if err != nil {
+		return 0, "", fmt.Errorf("ssh session: %w", err)
+	}
+	defer func() { _ = sess.Close() }()
+
+	if err := setSessionEnv(sess, envVars); err != nil {
+		return 0, "", err
+	}
+
+	sess.Stdout = stdout
+	sess.Stderr = stderr
+	if stdin != nil {
+		sess.Stdin = stdin
+	}
+
+	if err := sess.Run(command); err != nil {
+		var exitErr *ssh.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitStatus(), exitErr.Signal(), nil
+		}
+		return 0, "", fmt.Errorf("ssh exec: %w", err)
+	}
+	return 0, "", nil
 }
 
 // InteractiveShell opens an interactive shell session to the sidecar with PTY.
