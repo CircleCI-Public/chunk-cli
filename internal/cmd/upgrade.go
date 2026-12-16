@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -8,11 +9,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/CircleCI-Public/chunk-cli/internal/factorybin"
 	"github.com/CircleCI-Public/chunk-cli/internal/iostream"
 	"github.com/CircleCI-Public/chunk-cli/internal/upgrade"
 )
 
-func newUpgradeCmd() *cobra.Command {
+// newUpgradeCmd builds `chunk upgrade`, which updates a stored factory and then
+// chunk itself. A nil factoryCfg turns the factory step off.
+func newUpgradeCmd(factoryCfg *factorybin.Config) *cobra.Command {
 	return &cobra.Command{
 		Use:   "upgrade",
 		Short: "Upgrade chunk to the latest version",
@@ -37,7 +41,24 @@ func newUpgradeCmd() *cobra.Command {
 				installPath = execPath
 			}
 
-			return upgrade.Run(streams.Out, http.DefaultClient, apiBase, installPath)
+			// Both updates run and each failure is reported by name: factory's
+			// first, then chunk's, so a failed one does not hide the other.
+			var errs []error
+			if factoryCfg != nil {
+				version, changed, err := factorybin.Update(cmd.Context(), *factoryCfg)
+				switch {
+				case err != nil:
+					errs = append(errs, fmt.Errorf("update factory: %w", err))
+				case version != "" && changed:
+					_, _ = fmt.Fprintf(streams.Out, "Updated factory to %s\n", version)
+				case version != "":
+					_, _ = fmt.Fprintf(streams.Out, "factory is up to date (%s)\n", version)
+				}
+			}
+			if err := upgrade.Run(streams.Out, http.DefaultClient, apiBase, installPath); err != nil {
+				errs = append(errs, fmt.Errorf("upgrade chunk: %w", err))
+			}
+			return errors.Join(errs...)
 		},
 	}
 }

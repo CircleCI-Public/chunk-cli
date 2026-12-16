@@ -25,6 +25,7 @@ chunk-cli/
     ├── circleci/              # CircleCI REST API client
     ├── claudecode/            # Runs claude -p on a sidecar and explains how the run ended
     ├── config/                # User config (XDG_CONFIG_HOME/chunk/config.json)
+    ├── factorybin/            # The factory binary chunk manages for the `factory` link: download, verify, store, exec
     ├── factoryplan/           # The flow screen's plan, relatives and session in factory
     ├── filecache/             # Generic JSON-on-disk cache (FileCache[T])
     ├── github/                # GitHub GraphQL client (pull requests, repos)
@@ -193,6 +194,8 @@ in `config.Resolve` and makes clients testable.
 | `DO_NOT_TRACK` | telemetry | Disable usage telemetry (any non-empty value) |
 | `CI` | telemetry, upgrade | Also disables usage telemetry and the update check (set by most CI systems) |
 | `CHUNK_NO_UPDATE_CHECK` | upgrade | Disable the new-version check and its notice (any non-empty value) |
+| `CHUNK_FACTORY_BINARY` | factorybin | Run this file for `factory ...` instead of the stored factory; nothing is downloaded or updated |
+| `CHUNK_FACTORY_RELEASES_URL` | factorybin | Override the S3 base URL factory is downloaded from (release.txt, checksums.txt, the binary), for tests |
 | `CHUNK_TELEMETRY_LOG` | telemetry | Log telemetry events to stderr instead of (or alongside) sending them |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | sidecar | Standard Go proxy env vars, honored when dialing the sidecar's WebSocket SSH tunnel (needed in devcontainers/networks where egress is proxy-only) |
 
@@ -656,6 +659,41 @@ Shared HTTP infrastructure used by `anthropic/`, `circleci/`, and `github/`:
 - Automatic retry via `hashicorp/go-retryablehttp` (up to 3 retries)
 - Configurable auth (Bearer token or custom header like `x-api-key`)
 - Fluent request builder: `httpcl.NewRequest(method, path, opts...)`
+
+## Factory binary (`internal/factorybin/`)
+
+`factorybin` manages the factory binary chunk runs when it is invoked as `factory`. The
+`factory` command is a symlink to the `chunk` binary that chunk's packages install; chunk tells
+the two apart by the base name of `argv[0]` as invoked, so a link keeps the name and a renamed
+chunk is still chunk. On the `factory` path chunk resolves a binary with `Prepare` and execs it,
+so arguments, stdio and the exit code are factory's own.
+
+`Prepare` runs, in order of preference, a local build named by `CHUNK_FACTORY_BINARY`, the
+binary stored under chunk's data directory, or a freshly downloaded one. It never returns a path
+to something it has not verified, so a failure is an error rather than a broken exec.
+
+Downloads come from a release bucket that names the current version and lists a sha256 per
+platform. `Install` checks the hash of what it reads, writes to a temp file in the same
+directory and renames it into place only after the hash matches, so a failed or killed download
+installs nothing. A file lock on the directory serialises downloads, so commands that start
+together on a machine with no factory (a hook and an MCP server) download once; being an OS
+lock, it is released when a holder dies. A single timeout bounds each request, body included,
+so a hung server cannot hold a hook open.
+
+After a download, `factory setup` runs once on the first command that has a terminal, and a
+marker records that it ran whether or not it succeeded, so a cancelled login is not asked again.
+With no terminal nothing runs. What setup asks for belongs to factory, not chunk.
+
+Factory stays current through chunk's daily update check, which shares chunk's own cache in
+`internal/upgrade`. `CheckDaily` installs the version the bucket names when it differs from the
+stored one (equality, not ordering, so a rolled-back release is followed) and prints one line
+telling the user to restart a running daemon; failures are silent. Chunk's own commands run it
+in a goroutine beside chunk's check; the `factory` path execs and has no process left to do that,
+so `Prepare` runs it first, with a short limit on the version request only. `chunk upgrade`
+updates a stored factory too, but never downloads one that was not there.
+
+Settings are read once by `ConfigFromEnv` into a `Config`, which the package's functions take as
+an argument.
 
 ## Error Handling
 

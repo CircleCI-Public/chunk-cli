@@ -89,7 +89,8 @@ func makeValidateRunner() server.ValidateRunner {
 		}
 		ctx = envctx.WithEnv(ctx, env)
 
-		rootCmd := NewRootCmd(version.Value)
+		// A validate run is not the user's command, so it has no factory step.
+		rootCmd := NewRootCmd(version.Value, nil)
 		rootCmd.SetOut(stdout)
 		rootCmd.SetErr(stderr)
 		// Append --no-daemon so the in-process call skips daemon re-delegation.

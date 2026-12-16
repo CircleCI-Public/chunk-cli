@@ -11,11 +11,16 @@ import (
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
 
+	"github.com/CircleCI-Public/chunk-cli/internal/config"
+	"github.com/CircleCI-Public/chunk-cli/internal/factorybin"
+	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakefactory"
+	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakereleases"
+	"github.com/CircleCI-Public/chunk-cli/internal/upgrade"
 	"github.com/CircleCI-Public/chunk-cli/internal/version"
 )
 
 func TestSkipUpdateCheck(t *testing.T) {
-	root := NewRootCmd("v1.0.0")
+	root := NewRootCmd("v1.0.0", nil)
 
 	// Cobra adds the __complete commands during Execute rather than up
 	// front, so they are checked by name. It runs root's persistent hooks
@@ -71,7 +76,7 @@ func TestSkipUpdateCheck(t *testing.T) {
 // --daemon is set so a skip-list miss returns true rather than being masked by
 // the default config's autoLaunchDaemon being false.
 func TestShouldAutoLaunchSkipsUIAndItsWatchAlias(t *testing.T) {
-	root := NewRootCmd("v1.0.0")
+	root := NewRootCmd("v1.0.0", nil)
 	for _, name := range []string{"ui", "watch"} {
 		cmd, _, err := root.Find([]string{name})
 		assert.NilError(t, err)
@@ -169,5 +174,101 @@ func TestPrintUpdateNotice(t *testing.T) {
 		if stderr.String() != "" {
 			t.Errorf("expected no output, got %q", stderr.String())
 		}
+	})
+}
+
+func TestStartUpdateCheckRunsFactoryStepOnlyWithConfig(t *testing.T) {
+	// This package's tests run in CI, where CI is set and the check would be off.
+	t.Setenv(config.EnvCI, "")
+	t.Setenv(config.EnvChunkNoUpdateCheck, "")
+
+	const stored = "1.0.1-test"
+	newServer := func(t *testing.T) *fakereleases.Server {
+		t.Helper()
+		return fakereleases.New(t, stored, "linux", "amd64", fakefactory.Script())
+	}
+	// A stored factory at the published version, and a due check.
+	newConfig := func(t *testing.T, srv *fakereleases.Server) *factorybin.Config {
+		t.Helper()
+		cfg := &factorybin.Config{
+			ReleasesURL: srv.URL, Dir: t.TempDir(), StateDir: t.TempDir(), OS: "linux", Arch: "amd64",
+		}
+		err := factorybin.Install(context.Background(), *cfg, stored)
+		assert.NilError(t, err)
+		return cfg
+	}
+	newCmd := func() (*cobra.Command, *bytes.Buffer) {
+		cmd := &cobra.Command{Use: "test"}
+		var stderr bytes.Buffer
+		cmd.SetErr(&stderr)
+		cmd.SetContext(context.Background())
+		return cmd, &stderr
+	}
+	// chunk's own check reports back on the channel in the context.
+	chunkResult := func(t *testing.T, cmd *cobra.Command) string {
+		t.Helper()
+		ch, ok := cmd.Context().Value(updateCheckKey{}).(chan string)
+		assert.Assert(t, ok, "chunk's own check did not start")
+		select {
+		case got := <-ch:
+			return got
+		case <-time.After(5 * time.Second):
+			t.Fatal("chunk's own check never finished")
+			return ""
+		}
+	}
+	releaseRequests := func(srv *fakereleases.Server) int {
+		n := 0
+		for _, p := range srv.Paths() {
+			if p == "/release.txt" {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("a nil config makes no request", func(t *testing.T) {
+		srv := newServer(t)
+		_ = newConfig(t, srv)
+		before := len(srv.Paths())
+		cmd, _ := newCmd()
+
+		startUpdateCheck(cmd, nil)
+		got := chunkResult(t, cmd)
+		assert.Check(t, cmp.Equal(got, ""))
+		assert.Check(t, cmp.Equal(len(srv.Paths()), before))
+	})
+
+	t.Run("a config runs the daily check", func(t *testing.T) {
+		srv := newServer(t)
+		cfg := newConfig(t, srv)
+		cmd, stderr := newCmd()
+
+		startUpdateCheck(cmd, cfg)
+		got := chunkResult(t, cmd)
+		assert.Check(t, cmp.Equal(got, ""))
+		// The factory step is its own goroutine; it records the check last.
+		deadline := time.Now().Add(5 * time.Second)
+		for upgrade.FactoryCheckDue(cfg.StateDir) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		assert.Check(t, cmp.Equal(releaseRequests(srv), 1))
+		assert.Check(t, cmp.Equal(stderr.String(), ""), "already current: nothing printed")
+	})
+
+	t.Run("a config with no directories does nothing and the command still succeeds", func(t *testing.T) {
+		srv := newServer(t)
+		_ = newConfig(t, srv)
+		before := len(srv.Paths())
+		cfg := &factorybin.Config{ReleasesURL: srv.URL, OS: "linux", Arch: "amd64"}
+		cmd, _ := newCmd()
+
+		startUpdateCheck(cmd, cfg)
+		got := chunkResult(t, cmd)
+		assert.Check(t, cmp.Equal(got, ""))
+		// The goroutine's own call, run synchronously.
+		err := factorybin.CheckDaily(cmd.Context(), *cfg, cmd.ErrOrStderr())
+		assert.NilError(t, err)
+		assert.Check(t, cmp.Equal(len(srv.Paths()), before))
 	})
 }

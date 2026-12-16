@@ -75,12 +75,31 @@ func RunCLI(t *testing.T, args []string, e *env.TestEnv, workDir string) CLIResu
 func RunCLIWithStdin(t *testing.T, args []string, e *env.TestEnv, workDir string, stdin []byte) CLIResult {
 	t.Helper()
 
+	// Prepend --insecure-storage so acceptance tests never touch the system keychain.
+	allArgs := append([]string{"--insecure-storage"}, args...)
+	return run(t, binaryPath, allArgs, e, workDir, stdin)
+}
+
+// RunAs runs the compiled binary under the name `name` (a symlink to it), with
+// args exactly as given.
+func RunAs(t *testing.T, name string, args []string, e *env.TestEnv, workDir string, stdin []byte) CLIResult {
+	t.Helper()
+
+	link := filepath.Join(t.TempDir(), name)
+	if err := os.Symlink(binaryPath, link); err != nil {
+		t.Fatalf("link the binary as %s: %v", name, err)
+	}
+	return run(t, link, args, e, workDir, stdin)
+}
+
+// run executes the program at path with args exactly as given.
+func run(t *testing.T, path string, args []string, e *env.TestEnv, workDir string, stdin []byte) CLIResult {
+	t.Helper()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// Prepend --insecure-storage so acceptance tests never touch the system keychain.
-	allArgs := append([]string{"--insecure-storage"}, args...)
-	cmd := exec.CommandContext(ctx, binaryPath, allArgs...)
+	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = workDir
 	cmd.Env = e.Environ()
 

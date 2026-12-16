@@ -35,6 +35,11 @@ tasks:
     cmds:
       - go tool gosimports -local "$(go list -m)" -w {{.ARGS}}
 
+  packaging:check:
+    desc: Build a GoReleaser snapshot and check each package holds the factory link
+    cmds:
+      - bash scripts/check-packaging.sh
+
   mod-tidy:
     desc: Run 'go mod tidy' to clean up module files.
     cmds:

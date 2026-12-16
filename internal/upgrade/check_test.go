@@ -324,3 +324,98 @@ func TestNoticeChangelogIgnoresAnotherRelease(t *testing.T) {
 		t.Fatalf("got %q, want empty", got)
 	}
 }
+
+func TestFactoryCheckDue(t *testing.T) {
+	write := func(t *testing.T, dir string, c updateCache) {
+		t.Helper()
+		data, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, cacheFileName), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name        string
+		cache       *updateCache
+		ci, noCheck string
+		want        bool
+	}{
+		{
+			name: "no cache file",
+			want: true,
+		},
+		{
+			name:  "no factory entry",
+			cache: &updateCache{CheckedAt: time.Now()},
+			want:  true,
+		},
+		{
+			name:  "checked 25 hours ago",
+			cache: &updateCache{FactoryCheckedAt: time.Now().Add(-25 * time.Hour)},
+			want:  true,
+		},
+		{
+			name:  "checked an hour ago",
+			cache: &updateCache{FactoryCheckedAt: time.Now().Add(-time.Hour)},
+			want:  false,
+		},
+		{
+			name: "off in CI",
+			ci:   "true",
+			want: false,
+		},
+		{
+			name:    "off when the user opts out",
+			noCheck: "1",
+			want:    false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// Set both every time, as TestDisabled does: this suite runs in CI.
+			t.Setenv(config.EnvCI, tc.ci)
+			t.Setenv(config.EnvChunkNoUpdateCheck, tc.noCheck)
+			dir := t.TempDir()
+			if tc.cache != nil {
+				write(t, dir, *tc.cache)
+			}
+			if got := FactoryCheckDue(dir); got != tc.want {
+				t.Fatalf("FactoryCheckDue = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCheckForUpdateKeepsFactoryFields(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Now().Add(-3 * time.Hour).Truncate(time.Second)
+	if err := RecordFactoryCheck(dir, "1.0.2", t0); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := releaseServer(t, "v2.0.0")
+	if got := CheckForUpdate(dir, srv.URL, "v1.0.0"); got != "v2.0.0" {
+		t.Fatalf("expected v2.0.0, got %q", got)
+	}
+	cached, ok := readCache(filepath.Join(dir, cacheFileName))
+	if !ok {
+		t.Fatal("expected a cache file")
+	}
+	if cached.LatestVersion != "v2.0.0" {
+		t.Fatalf("chunk's version = %q, want v2.0.0", cached.LatestVersion)
+	}
+	if !cached.FactoryCheckedAt.Equal(t0) || cached.FactoryVersion != "1.0.2" {
+		t.Fatalf("factory fields = %v %q, want %v 1.0.2", cached.FactoryCheckedAt, cached.FactoryVersion, t0)
+	}
+
+	// And the other way round: recording a factory check keeps chunk's entry.
+	if err := RecordFactoryCheck(dir, "1.0.3", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	cached, _ = readCache(filepath.Join(dir, cacheFileName))
+	if cached.LatestVersion != "v2.0.0" || cached.FactoryVersion != "1.0.3" {
+		t.Fatalf("after RecordFactoryCheck: %+v", cached)
+	}
+}

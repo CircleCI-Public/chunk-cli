@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/cmd"
+	"github.com/CircleCI-Public/chunk-cli/internal/factorybin"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	appversion "github.com/CircleCI-Public/chunk-cli/internal/version"
 )
@@ -17,13 +19,19 @@ import (
 var version = "dev"
 
 func main() {
+	factoryCfg := factorybin.ConfigFromEnv()
+	if filepath.Base(os.Args[0]) == "factory" { // run through the factory link
+		err := runFactory(factoryCfg) // returns only when factory could not be run
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 
 	rewriteColonSyntax()
 	appversion.Value = version
 
-	rootCmd := cmd.NewRootCmd(version)
+	rootCmd := cmd.NewRootCmd(version, &factoryCfg)
 	rootCmd.SetContext(ctx)
 	err := cmd.ExecuteRoot(rootCmd)
 	stop() // release signal resources before any os.Exit
@@ -58,6 +66,16 @@ func main() {
 		}
 		os.Exit(exitCode)
 	}
+}
+
+// runFactory runs the stored factory with every argument, as typed. It runs
+// before anything of chunk's own is set up: flags are not parsed, "validate:x"
+// is not rewritten, and SIGPIPE is not ignored, which an exec would hand on to
+// factory.
+func runFactory(cfg factorybin.Config) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return factorybin.Passthrough(ctx, cfg, os.Args[1:])
 }
 
 func errorDetails(err error) (msg, detail, suggestion string, exitCode int) {

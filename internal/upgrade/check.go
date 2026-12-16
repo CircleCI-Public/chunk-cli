@@ -26,6 +26,11 @@ type updateCache struct {
 	CheckedAt     time.Time `json:"checked_at"`
 	LatestVersion string    `json:"latest_version"`
 	Changelog     string    `json:"changelog,omitempty"`
+
+	// Factory's own last check, kept in the same file so one 24 h TTL governs
+	// both. Chunk's writes keep these fields as they found them.
+	FactoryCheckedAt time.Time `json:"factory_checked_at,omitzero"`
+	FactoryVersion   string    `json:"factory_version,omitempty"`
 }
 
 // Check reports the latest release tag if it is newer than the running binary,
@@ -79,7 +84,10 @@ func CheckForUpdate(cacheDir, apiBase, current string) string {
 	// off in a goroutine and may exit before the GitHub round trip finishes;
 	// using a retry window rather than the full 24 h means an aborted fetch
 	// is retried in a few minutes rather than suppressed until tomorrow.
-	_ = writeCache(cacheFile, updateCache{CheckedAt: time.Now().Add(-checkCacheTTL + checkRetryTTL)})
+	claim, _ := readCache(cacheFile)
+	claim.CheckedAt = time.Now().Add(-checkCacheTTL + checkRetryTTL)
+	claim.LatestVersion, claim.Changelog = "", ""
+	_ = writeCache(cacheFile, claim)
 
 	client := &http.Client{Timeout: checkTimeout}
 	rel, err := fetchLatestRelease(client, apiBase)
@@ -87,13 +95,46 @@ func CheckForUpdate(cacheDir, apiBase, current string) string {
 		return ""
 	}
 
-	_ = writeCache(cacheFile, updateCache{
-		CheckedAt:     time.Now(),
-		LatestVersion: rel.TagName,
-		Changelog:     formatChangelog(rel.Body, maxNoticeEntries),
-	})
+	// Read again: the fetch took a while, and the factory step may have written
+	// its fields since the claim.
+	done, _ := readCache(cacheFile)
+	done.CheckedAt = time.Now()
+	done.LatestVersion = rel.TagName
+	done.Changelog = formatChangelog(rel.Body, maxNoticeEntries)
+	_ = writeCache(cacheFile, done)
 
 	return newerTag(rel.TagName, current)
+}
+
+// FactoryCheckDue reports whether factory's daily check should run: not when
+// the update check is disabled, and otherwise when the cache has no entry for
+// it or the entry is older than 24 h.
+func FactoryCheckDue(stateDir string) bool {
+	if disabled() {
+		return false
+	}
+	cached, ok := readCache(filepath.Join(stateDir, cacheFileName))
+	if !ok || cached.FactoryCheckedAt.IsZero() {
+		return true
+	}
+	return time.Since(cached.FactoryCheckedAt) >= checkCacheTTL
+}
+
+// RecordFactoryCheck records that factory was checked at the given time and
+// names the version it found, keeping chunk's own fields in the file.
+func RecordFactoryCheck(stateDir, version string, at time.Time) error {
+	path := filepath.Join(stateDir, cacheFileName)
+	cached, _ := readCache(path)
+	cached.FactoryCheckedAt = at
+	cached.FactoryVersion = version
+	return writeCache(path, cached)
+}
+
+// ClaimFactoryCheck holds off factory's next check for the retry window, before
+// a request that may not finish: a failed or aborted check is retried in
+// minutes, not on every command and not tomorrow.
+func ClaimFactoryCheck(stateDir, version string) error {
+	return RecordFactoryCheck(stateDir, version, time.Now().Add(-checkCacheTTL+checkRetryTTL))
 }
 
 // NoticeChangelog returns the short changelog cached for the latest tag, or
