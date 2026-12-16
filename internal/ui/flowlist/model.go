@@ -103,6 +103,8 @@ type Model struct {
 	// ask is the ID of the flow a delete question is open about, and
 	// askTitle its title as asked. deleting is the flow the host is deleting.
 	ask, askTitle, deleting string
+	// showKeys is whether every key is listed in place of the panes.
+	showKeys bool
 
 	loaded, listing bool
 	listErr         error
@@ -253,6 +255,11 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	refreshPreview := false
 	switch msg := msg.(type) {
+	case tea.MouseMsg:
+		// The key list has nothing to click.
+		if m.showKeys {
+			return m, nil
+		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(msg.Width, 0), max(msg.Height, 0)
 	case tea.BackgroundColorMsg:
@@ -477,7 +484,19 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	k := m.keys()
+	if m.showKeys {
+		switch {
+		case key.Matches(msg, k.Help) || msg.String() == "esc":
+			m.showKeys = false
+		case key.Matches(msg, k.Quit):
+			return func() tea.Msg { return QuitMsg{} }
+		}
+		return nil
+	}
 	switch {
+	case key.Matches(msg, k.Help):
+		m.showKeys = true
+		return nil
 	case key.Matches(msg, k.Delete):
 		if f, ok := m.selected(); ok && m.deletable() {
 			m.ask, m.askTitle = f.ID, f.Title

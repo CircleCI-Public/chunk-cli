@@ -64,6 +64,10 @@ type keyMap struct {
 	Quit      key.Binding
 	// Back returns to the host, which keeps the screen.
 	Back key.Binding
+	// Help shows every key the screen answers to, and closes that list.
+	Help key.Binding
+	// showKeys is whether the key list is shown in place of the panes.
+	showKeys bool
 }
 
 // keys returns the screen's bindings as they stand for the current focus and
@@ -87,11 +91,11 @@ func (m Model) keys() keyMap {
 		ExtendUp:        key.NewBinding(key.WithKeys("shift+up", "K"), key.WithHelp("shift+↑/↓", "select")),
 		ExtendDown:      key.NewBinding(key.WithKeys("shift+down", "J")),
 		ClearSelection:  key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "clear selection")),
-		Top:             key.NewBinding(key.WithKeys("g", "home")),
+		Top:             key.NewBinding(key.WithKeys("g", "home"), key.WithHelp("g/G", "first/last")),
 		Bottom:          key.NewBinding(key.WithKeys("G", "end")),
 		PageUp:          key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup/pgdn", "page")),
 		PageDown:        key.NewBinding(key.WithKeys("pgdown")),
-		HalfUp:          key.NewBinding(key.WithKeys("ctrl+u")),
+		HalfUp:          key.NewBinding(key.WithKeys("ctrl+u"), key.WithHelp("ctrl+u/d", "half page")),
 		HalfDown:        key.NewBinding(key.WithKeys("ctrl+d")),
 		SectionBack:     key.NewBinding(key.WithKeys("["), key.WithHelp("[/]", "section")),
 		SectionNext:     key.NewBinding(key.WithKeys("]")),
@@ -144,6 +148,12 @@ func (m Model) keys() keyMap {
 	}
 	k.Quit.SetEnabled(!m.back)
 	k.Switch.SetEnabled(m.inbox)
+	k.Help = key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "keys"))
+	k.showKeys = m.showKeys
+	if m.showKeys {
+		k.Help.SetHelp("?", "close")
+	}
+	k.Help.SetEnabled((idle && qWorks) || m.showKeys)
 
 	// The plan's keys act in the plan only; the Overview has its own.
 	inPlan := m.focus == panePlan && !m.commenting
@@ -311,6 +321,9 @@ func (k keyMap) ShortHelp() []key.Binding {
 	if k.Open.Enabled() {
 		moves = []key.Binding{k.Up, k.Open, k.SendComments}
 	}
+	if k.showKeys {
+		return []key.Binding{k.Help, k.Quit, k.Chat, k.Switch}
+	}
 	hints := []key.Binding{
 		k.SaveComment, k.CancelComment,
 		k.Switch,
@@ -319,9 +332,16 @@ func (k keyMap) ShortHelp() []key.Binding {
 	hints = append(hints, moves...)
 	return append(hints,
 		k.Focus, k.SendPlan, k.Resume, k.StopBuild, k.Back, k.Quit, k.Chat, k.End, k.DeletePlan,
-		k.SectionBack, k.Delete, k.Resolve, prev, k.ExtendUp, k.PageUp, k.RequestPageUp,
+		k.SectionBack, k.Delete, k.Resolve, prev, k.ExtendUp, k.PageUp, k.RequestPageUp, k.Help,
 	)
 }
 
-// FullHelp satisfies help.KeyMap; the screen only shows the short form.
-func (k keyMap) FullHelp() [][]key.Binding { return [][]key.Binding{k.ShortHelp()} }
+// FullHelp is every key, grouped, for the key list.
+func (k keyMap) FullHelp() [][]key.Binding {
+	return [][]key.Binding{
+		{k.Up, k.Top, k.PageUp, k.HalfUp, k.SectionBack, k.ExtendUp, k.ClearSelection},
+		{k.Comment, k.Edit, k.Delete, k.Resolve, k.Next, k.SendComments},
+		{k.Focus, k.Open, k.SendPlan, k.Resume, k.StopBuild, k.End, k.DeletePlan, k.Switch, k.Chat},
+		{k.Back, k.Quit, k.Help},
+	}
+}

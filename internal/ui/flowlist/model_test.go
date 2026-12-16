@@ -465,6 +465,10 @@ func TestDelete(t *testing.T) {
 			key:  press('x'),
 		},
 		{
+			name: "?",
+			key:  press('?'),
+		},
+		{
 			name: "ctrl+c",
 			key:  tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl},
 		},
@@ -507,6 +511,7 @@ func TestDelete(t *testing.T) {
 				got := d.content()
 				assert.Check(t, !strings.Contains(got, asking), "still asking:\n%s", got)
 				assert.Check(t, cmp.Contains(got, "X delete plan"))
+				assert.Check(t, !strings.Contains(got, "first/last"), "key list shown:\n%s", got)
 				// The selection did not move: X asks about Alpha again.
 				d.send(press('X'))
 				d.send(press('y'))

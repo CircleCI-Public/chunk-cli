@@ -343,7 +343,7 @@ blocker is active, including while it waits on you or on factory. When `R` isn't
 (where it otherwise shows `✓ local`) says why. For example, it names the session
 or worker that holds the claim, or a blocker that isn't Done. `X` deletes the selected
 plan, its comments and its flow after a y/n question (any key but `y` cancels);
-it isn't offered on a plan a session holds. `q` quits. Opening or
+it isn't offered on a plan a session holds. `q` quits. `?` lists every key. Opening or
 reading a plan never claims it, and needs no local checkout of its repo; the
 title and request you type for a new plan do, and `R` claims a plan nobody
 holds. `ctrl+p` goes back to the list to

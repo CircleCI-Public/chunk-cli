@@ -4598,6 +4598,34 @@ func TestQQuitsFromThePlanOnly(t *testing.T) {
 	}
 }
 
+func TestQuestionMarkIsTypedWhereTextIs(t *testing.T) {
+	t.Parallel()
+	request := New(context.Background(), newFakeStore(), "")
+	request = drive(t, request, tea.WindowSizeMsg{Width: 140, Height: 40})
+	request = drive(t, request, press("?"))
+	assert.Check(t, cmp.Equal(request.titleInput.Value(), "?"))
+	assert.Check(t, !request.showKeys)
+	request = pressAll(t, request, "tab", "tab", "?")
+	assert.Check(t, cmp.Equal(request.input.Value(), "?"))
+	assert.Check(t, !request.showKeys)
+
+	m := drive(t, idlePlan(t), press("tab"))
+	m = pressAll(t, m, "c", "?")
+	assert.Check(t, !m.showKeys)
+	assert.Check(t, cmp.Contains(m.commentInput.Value(), "?"))
+}
+
+func TestKeyListIsCutToAShortTerminal(t *testing.T) {
+	t.Parallel()
+	m := drive(t, idlePlan(t), tea.WindowSizeMsg{Width: 140, Height: 12})
+	m = drive(t, m, press("tab"))
+	m = drive(t, m, press("?"))
+	assert.Assert(t, m.showKeys)
+	view := ansi.Strip(m.Content())
+	assert.Check(t, cmp.Equal(len(strings.Split(view, "\n")), 12), view)
+	assert.Check(t, cmp.Contains(view, "? close"))
+}
+
 func TestNMovesToThePreviousComment(t *testing.T) {
 	t.Parallel()
 	m := idlePlan(t)

@@ -915,3 +915,74 @@ func TestDeleteOfTheShownPlanShowsTheList(t *testing.T) {
 	assert.Check(t, m.planScreen == nil)
 	assert.Check(t, !m.HasPlan())
 }
+
+func TestQuestionMarkListsEveryKey(t *testing.T) {
+	question := tea.KeyPressMsg{Code: '?', Text: "?"}
+	esc := tea.KeyPressMsg{Code: tea.KeyEscape}
+	plan := "# Upload retries\n\n## 1. Outcome\n\nRetry transient failures."
+	flow := circleci.Flow{ID: "uploads", Title: "Uploads", State: "refine-proposal"}
+	open := func(t *testing.T) Model {
+		m := sized(New().WithConnection(chunkd.Connection{}).
+			WithPlans(t.Context(), "/src/chunk-cli", (&fakePlans{plan: plan}).planner).WithFlowList(flowList(t, flow)))
+		m = deliverThen(t, m, m.flows.Init(), 1)
+		next, cmd := m.Update(flowlist.OpenMsg{ID: "uploads", Title: "uploads"})
+		m = next.(Model)
+		if cmd != nil {
+			m = deliver(t, m, cmd)
+		}
+		assert.Assert(t, m.planOpen)
+		m = deliver(t, m, workspaceCmd(m.planKey, m.planScreen.Poll()))
+		m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyTab})
+		return m
+	}
+
+	t.Run("on Flows", func(t *testing.T) {
+		m := sized(New().WithConnection(chunkd.Connection{}).
+			WithPlans(t.Context(), "/src/chunk-cli", (&fakePlans{}).planner).WithFlowList(flowList(t, flow)))
+		m = deliverThen(t, m, m.flows.Init(), 1)
+		assert.Check(t, cmp.Contains(screen(m), "preview"))
+		assert.Check(t, cmp.Contains(screen(m), "? keys"))
+		m, _ = pressKey(m, question)
+		got := screen(m)
+		assert.Check(t, cmp.Contains(got, "first/last"), got)
+		assert.Check(t, cmp.Contains(got, "half page"), got)
+		assert.Check(t, cmp.Contains(got, "q quit"), got)
+		assert.Check(t, cmp.Contains(got, "? close"), got)
+		assert.Check(t, !strings.Contains(got, "preview"), got)
+		click := tea.MouseClickMsg{X: 5, Y: 6, Button: tea.MouseLeft}
+		next, _ := m.Update(click)
+		assert.Check(t, cmp.Equal(screen(next.(Model)), got))
+		m, _ = pressKey(m, esc)
+		assert.Check(t, cmp.Contains(screen(m), "preview"), screen(m))
+	})
+
+	t.Run("on a plan", func(t *testing.T) {
+		m := open(t)
+		m, _ = pressKey(m, question)
+		got := screen(m)
+		assert.Check(t, cmp.Contains(got, "half page"), got)
+		assert.Check(t, cmp.Contains(got, "switch plan"), got)
+		assert.Check(t, cmp.Contains(got, "? close"), got)
+		for _, k := range []tea.KeyPressMsg{{Code: 'j', Text: "j"}, {Code: 'c', Text: "c"}} {
+			next, cmd := pressKey(m, k)
+			assert.Check(t, cmd == nil, "%s did something", k.String())
+			assert.Check(t, cmp.Equal(screen(next), got), "%s changed the screen", k.String())
+		}
+		next, _ := m.Update(tea.MouseClickMsg{X: 5, Y: 6, Button: tea.MouseLeft})
+		assert.Check(t, cmp.Equal(screen(next.(Model)), got), "a click changed the screen")
+
+		closed, _ := pressKey(m, esc)
+		assert.Check(t, closed.planOpen && !closed.flowsOpen, "esc left the plan")
+		assert.Check(t, !strings.Contains(screen(closed), "half page"), screen(closed))
+
+		m, _ = pressKey(m, tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
+		assert.Check(t, m.flowsOpen && !m.planOpen, "ctrl+p did not reach Flows")
+		next, cmd := m.Update(flowlist.OpenMsg{ID: "uploads", Title: "uploads"})
+		m = next.(Model)
+		if cmd != nil {
+			m = deliver(t, m, cmd)
+		}
+		assert.Assert(t, m.planOpen)
+		assert.Check(t, !strings.Contains(screen(m), "half page"), "reopened plan shows the key list:\n%s", screen(m))
+	})
+}

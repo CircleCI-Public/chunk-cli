@@ -12,6 +12,10 @@ type keyMap struct {
 	Open, Resume, New, Quit                                   key.Binding
 	// Chat is the host's; it is here for its hint.
 	Chat, Delete key.Binding
+	// Help shows every key the screen answers to, and closes that list.
+	Help key.Binding
+	// showKeys is whether the key list is shown in place of the panes.
+	showKeys bool
 }
 
 func (m Model) keys() keyMap {
@@ -32,6 +36,12 @@ func (m Model) keys() keyMap {
 		Chat:   key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "chat")),
 		Delete: key.NewBinding(key.WithKeys("X"), key.WithHelp("X", "delete plan")),
 	}
+	k.Help = key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "keys"))
+	k.showKeys = m.showKeys
+	if m.showKeys {
+		k.Help.SetHelp("?", "close")
+	}
+	k.Help.SetEnabled(m.ask == "")
 	k.Chat.SetEnabled(m.chatKey)
 	k.Delete.SetEnabled(m.deletable() && m.ask == "")
 	listed := len(m.flows) > 0
@@ -43,10 +53,19 @@ func (m Model) keys() keyMap {
 	return k
 }
 
-// ShortHelp puts what starts something first, so it is the last to go on a
-// narrow terminal.
+// ShortHelp is the footer's hints, most useful first.
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.New, k.Up, k.Open, k.Resume, k.Chat, k.Delete, k.Quit}
+	if k.showKeys {
+		return []key.Binding{k.Help, k.Quit}
+	}
+	return []key.Binding{k.New, k.Up, k.Open, k.Resume, k.Chat, k.Delete, k.Quit, k.Help}
 }
 
-func (k keyMap) FullHelp() [][]key.Binding { return [][]key.Binding{k.ShortHelp()} }
+// FullHelp is every key, grouped, for the key list.
+func (k keyMap) FullHelp() [][]key.Binding {
+	return [][]key.Binding{
+		{k.Up, k.Top, k.PageUp, k.HalfUp},
+		{k.Open, k.New, k.Resume, k.Delete, k.Chat},
+		{k.Quit, k.Help},
+	}
+}

@@ -38,6 +38,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/clipboard"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/textsel"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
 )
 
 // ReadyToApprove is whether f waits for the developer to approve it:
@@ -419,6 +420,8 @@ type Model struct {
 	// back is whether the host keeps the screen to reopen once it is closed,
 	// so leaving it loses nothing and stops nothing.
 	back bool
+	// showKeys is whether every key is listed in place of the panes.
+	showKeys bool
 	// inbox is whether the host offers a plan inbox and Ctrl+P switching.
 	inbox bool
 	// chatKey is whether the host opens its chat with ctrl+o.
@@ -697,6 +700,10 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m.updateKey(msg)
 
 	case tea.MouseMsg:
+		// The key list has nothing to click.
+		if m.showKeys {
+			return m, nil
+		}
 		return m.updateMouse(msg)
 
 	case tea.KeyboardEnhancementsMsg:
@@ -1023,6 +1030,13 @@ func focusFor(state string) pane {
 func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	m.clearText()
 	k := m.keys()
+	if m.showKeys {
+		return m.updateKeysKey(msg, k)
+	}
+	if key.Matches(msg, k.Help) {
+		m.showKeys = true
+		return m, nil
+	}
 	if m.askingReason {
 		// Before Quit, so esc keeps the plan rather than leaving.
 		return m.answerReason(msg, k)
@@ -1097,6 +1111,47 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		return m.send(m.titleInput.Value(), m.input.Value())
 	}
 	return m.forward(msg)
+}
+
+// updateKeysKey is a key while the key list is shown: ? and esc close it, so
+// esc never goes back from it, and only quitting and going back act as usual.
+func (m Model) updateKeysKey(msg tea.KeyPressMsg, k keyMap) (Model, tea.Cmd) {
+	switch {
+	case key.Matches(msg, k.Help) || msg.String() == "esc":
+		m.showKeys = false
+	case key.Matches(msg, k.Back):
+		return m, closed(m.Approved, m.Worker)
+	case key.Matches(msg, k.Quit):
+		return m.quit(msg.String())
+	}
+	return m, nil
+}
+
+// HideKeys closes the key list, so the screen shows its panes when it is shown
+// again.
+func (m Model) HideKeys() Model {
+	m.showKeys = false
+	return m
+}
+
+// keyList is the key list, in the panes' area.
+func (m Model) keyList() string {
+	h := m.height - m.topRows() - footerRows
+	st := theme.New(m.dark)
+	hm := theme.Help(st, m.width-borderSize-2*padX)
+	hm.ShowAll = true
+	lines := strings.Split(hm.View(m.keys()), "\n")
+	inner := max(h-borderSize, 0)
+	if len(lines) > inner {
+		lines = lines[:inner]
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, max(m.width-borderSize-2*padX, 1), "…")
+	}
+	edge := m.brand()
+	s := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(edge).
+		Padding(0, padX).Width(m.width).Height(h).MaxHeight(h)
+	return titled(s.Render(strings.Join(lines, "\n")), ui.TitleStyle.Render("Keys"), lipgloss.NewStyle().Foreground(edge).Render)
 }
 
 // updateFieldKey moves the new plan's keyboard between the boxes of its form
@@ -1790,6 +1845,9 @@ func (m Model) Content() string {
 
 	panes := lipgloss.JoinHorizontal(lipgloss.Top, left, plan)
 	top := m.header() + "\n" + m.strip()
+	if m.showKeys {
+		return lipgloss.JoinVertical(lipgloss.Left, top, m.keyList(), m.actionBar())
+	}
 	if m.narrow() {
 		// One pane at a time, the other a tab away.
 		panes = left

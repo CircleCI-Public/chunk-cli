@@ -261,6 +261,7 @@ func (m Model) showFlows() (Model, tea.Cmd) {
 		return m, nil
 	}
 	if ws := m.planWorkspaces[m.planKey]; ws != nil {
+		ws.screen = ws.screen.HideKeys()
 		*m.flows = m.flows.Select(ws.store.ID())
 	}
 	return m, m.flows.Refresh()
