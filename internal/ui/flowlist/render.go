@@ -2,6 +2,7 @@ package flowlist
 
 import (
 	"fmt"
+	"image"
 	"strconv"
 	"strings"
 	"time"
@@ -27,25 +28,27 @@ func (m Model) Content() string {
 		return ""
 	}
 	footer := m.footerLines()
-	listWidth, rightWidth, contentHeight := m.layout(len(footer))
-	if contentHeight < 1 {
+	list, preview := m.layout(len(footer))
+	if list.Empty() {
 		return strings.Join(fit(footer, m.width, min(len(footer), m.height)), "\n")
 	}
-	h := contentHeight + 2
+	textW, textH := list.Dx()-2, list.Dy()-2
 	if m.showKeys {
 		h := theme.Help(m.styles, m.width-2)
 		h.ShowAll = true
 		lines := strings.Split(h.View(m.keys()), "\n")
-		body := m.styles.Pane(true, m.width, contentHeight+2, m.styles.Emphasis.Render("keys"),
-			strings.Join(fit(lines, m.width-2, contentHeight), "\n"))
+		body := m.styles.Pane(true, list.Dx(), list.Dy(), m.styles.Emphasis.Render("keys"),
+			strings.Join(fit(lines, textW, textH), "\n"))
 		rows := append(strings.Split(body, "\n"), footer...)
 		return strings.Join(fit(rows, m.width, m.height), "\n")
 	}
-	left := m.styles.Pane(true, listWidth+2, h, m.styles.Emphasis.Render("flows"),
-		strings.Join(fit(m.listLines(listWidth, contentHeight), listWidth, contentHeight), "\n"))
+	left := m.styles.Pane(true, list.Dx(), list.Dy(), m.styles.Emphasis.Render("flows"),
+		strings.Join(fit(m.listLines(textW, textH), textW, textH), "\n"))
 	body := left
-	if rightWidth > 0 {
-		lines := fit(m.previewLines(rightWidth, contentHeight), rightWidth, contentHeight)
+	if !preview.Empty() {
+		// The preview's text is inside its border and a leading space.
+		w, h := preview.Dx()-3, preview.Dy()-2
+		lines := fit(m.previewLines(w, h), w, h)
 		for i, l := range lines {
 			lines[i] = " " + l
 		}
@@ -54,36 +57,34 @@ func (m Model) Content() string {
 			title += m.styles.VDim.Render(" · " + oneLine(m.id))
 		}
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left,
-			m.styles.Pane(false, m.width-listWidth-2, h, title, strings.Join(lines, "\n")))
+			m.styles.Pane(false, preview.Dx(), preview.Dy(), title, strings.Join(lines, "\n")))
 	}
 	rows := append(strings.Split(body, "\n"), footer...)
 	return strings.Join(fit(rows, m.width, m.height), "\n")
 }
 
-// layout is the list's text width, the preview's (0 when none shows) and the
-// panes' text height, for a footer of footer lines.
-func (m Model) layout(footer int) (listWidth, rightWidth, contentHeight int) {
-	listWidth = m.width - 2
-	rightWidth = m.previewWidth()
-	if rightWidth > 0 {
-		listWidth = theme.ListWidth
-	}
+// layout is where Content draws the list and preview panes, borders
+// included, in the flow list's own cells, for a footer of footer lines. A
+// pane that does not show is empty: both are, with no row for content;
+// the preview is, when too narrow; and the keys view is one pane, list.
+func (m Model) layout(footer int) (list, preview image.Rectangle) {
 	// The panes' top and bottom edges take two rows.
-	return listWidth, rightWidth, m.height - footer - 2
+	h := m.height - footer
+	if h < 3 || m.width < 1 {
+		return image.Rectangle{}, image.Rectangle{}
+	}
+	if m.showKeys || m.previewWidth() == 0 {
+		return image.Rect(0, 0, m.width, h), image.Rectangle{}
+	}
+	left := theme.ListWidth + 2
+	return image.Rect(0, 0, left, h), image.Rect(left, 0, m.width, h)
 }
 
-// Panes is the columns [from, to) of the list and preview panes, the preview's empty when none shows,
-// and the rows the panes take at the top of Content.
-func (m Model) Panes() (list, preview [2]int, rows int) {
-	listWidth, rightWidth, contentHeight := m.layout(len(m.footerLines()))
-	list = [2]int{0, listWidth + 2}
-	if rightWidth > 0 {
-		preview = [2]int{listWidth + 2, m.width}
-	}
-	if contentHeight < 1 {
-		return list, preview, 0
-	}
-	return list, preview, contentHeight + 2
+// Panes is the rectangles of the list and preview panes in the flow list's
+// own cells, as Content draws them; the keys view's one pane is the list and
+// the preview is empty.
+func (m Model) Panes() (list, preview image.Rectangle) {
+	return m.layout(len(m.footerLines()))
 }
 
 // footerLines is the help bar, then the host's note and a list error, each

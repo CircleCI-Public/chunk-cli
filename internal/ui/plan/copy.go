@@ -1,6 +1,8 @@
 package plan
 
 import (
+	"image"
+
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 
@@ -28,9 +30,6 @@ type textDrag struct {
 	// copied is whether the status says what was copied, so that it goes
 	// when the selection does.
 	copied bool
-	// inPanes is whether the frame selection began in the panes' rows, and
-	// so is kept to them.
-	inPanes bool
 }
 
 // textViewAt is the view drawn at screen column x.
@@ -119,7 +118,6 @@ func (m Model) endText() (Model, tea.Cmd) {
 // beginFrame begins a selection of the screen's text at a press that does nothing else.
 func (m Model) beginFrame(mouse tea.Mouse) Model {
 	m.clearText()
-	m.text.inPanes = false
 	if mouse.Y < m.topRows() || mouse.Y >= m.height-footerRows {
 		m.frame.Press(mouse.X, mouse.Y)
 		return m
@@ -130,18 +128,14 @@ func (m Model) beginFrame(mouse tea.Mouse) Model {
 	if m.inPane(mouse.X) == panePlan || m.narrow() {
 		left, right = m.planLeft(), m.planLeft()+m.planWidth()
 	}
-	m.text.inPanes = true
-	m.frame.PressIn(mouse.X, mouse.Y, left, right)
+	m.frame.PressIn(image.Pt(mouse.X, mouse.Y), image.Rect(left, m.topRows(), right, m.height-footerRows))
 	return m
 }
 
-// dragFrame extends the frame selection to the pointer, kept inside the screen.
+// dragFrame extends the frame selection to the pointer, kept on the screen;
+// one begun in a pane is kept to the pane by the frame.
 func (m Model) dragFrame(mouse tea.Mouse) Model {
-	top, bottom := 0, m.height-1
-	if m.text.inPanes {
-		top, bottom = m.topRows(), m.height-footerRows-1
-	}
-	m.frame.Move(min(max(mouse.X, 0), m.width-1), min(max(mouse.Y, top), bottom))
+	m.frame.Move(min(max(mouse.X, 0), m.width-1), min(max(mouse.Y, 0), m.height-1))
 	return m
 }
 

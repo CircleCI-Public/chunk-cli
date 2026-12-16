@@ -402,7 +402,11 @@ func TestAFrameSelectionInAPaneStaysInItsColumns(t *testing.T) {
 		from func(m Model) int
 		to   func(m Model) int
 		// toRow is the text of the row the drag ends on.
-		toRow   string
+		toRow string
+		// toY is the drag's end row, in place of toRow's when set.
+		toY func(m Model) int
+		// status is a note shown in the status row.
+		status  string
 		want    []string
 		wantNot []string
 	}{
@@ -422,15 +426,40 @@ func TestAFrameSelectionInAPaneStaysInItsColumns(t *testing.T) {
 			want:    []string{"Overview"},
 			wantNot: []string{"The flag exists."},
 		},
+		{
+			name:    "from the plan down past the footer",
+			from:    planText,
+			to:      func(m Model) int { return planText(m) + 20 },
+			toY:     func(m Model) int { return m.height + 5 },
+			status:  "Wait for chunk to finish.",
+			want:    []string{"The flag exists."},
+			wantNot: []string{"Wait for chunk to finish."},
+		},
+		{
+			name:    "from the Overview title up above the header",
+			from:    func(m Model) int { return 3 },
+			to:      func(m Model) int { return planText(m) + 20 },
+			toY:     func(m Model) int { return -3 },
+			status:  "Wait for chunk to finish.",
+			want:    []string{"Overview"},
+			wantNot: []string{"The flag exists.", "Wait for chunk to finish."},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			m, _ := planned(t, 140, 40, twoParts)
+			if tt.status != "" {
+				m.status = warn(tt.status)
+			}
+			rows := strings.Split(ansi.Strip(m.Content()), "\n")
 			titleRow := rowOf(t, m, "Overview")
 			toY := titleRow
 			if tt.toRow != "" {
 				toY = rowOf(t, m, tt.toRow)
+			}
+			if tt.toY != nil {
+				toY = tt.toY(m)
 			}
 			before := m.planView.YOffset()
 
@@ -441,6 +470,13 @@ func TestAFrameSelectionInAPaneStaysInItsColumns(t *testing.T) {
 			}
 			for _, w := range tt.wantNot {
 				assert.Check(t, !strings.Contains(copied, w), "copied %q", copied)
+			}
+			for _, row := range []int{0, m.height - footerRows + 1} {
+				text := strings.TrimSpace(rows[row])
+				if text == "" {
+					continue
+				}
+				assert.Check(t, !strings.Contains(copied, text), "copied %q", copied)
 			}
 			assert.Check(t, cmp.Equal(held.planView.YOffset(), before))
 		})

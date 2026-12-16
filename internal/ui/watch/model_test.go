@@ -86,8 +86,8 @@ func TestRenderHeader_showsTheResumeLine(t *testing.T) {
 		header := ansi.Strip(m.renderHeader(m.styles()))
 		assert.Check(t, cmp.Contains(header, "Claimed by session cc6b734c"))
 		assert.Check(t, !strings.Contains(header, "✓ local"), header)
-		assert.Check(t, cmp.Equal(strings.Count(header, "\n"), 1), header)
-		assert.Check(t, ansi.StringWidth(strings.TrimSuffix(header, "\n")) <= m.width, header)
+		assert.Check(t, cmp.Equal(strings.Count(header, "\n"), 0), header)
+		assert.Check(t, ansi.StringWidth(header) <= m.width, header)
 	})
 }
 
