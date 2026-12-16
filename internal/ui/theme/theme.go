@@ -111,16 +111,6 @@ func clip(s string, width int) string {
 	return lipgloss.NewStyle().MaxWidth(width).Render(s)
 }
 
-// EdgeSegment is n cells of a frame edge drawn with line, with title set into
-// it as in "─ runs ─────" and cut to leave at least one cell of edge after it.
-func EdgeSegment(line func(string) string, title string, n int) string {
-	if title == "" || n < 5 {
-		return line(strings.Repeat("─", n))
-	}
-	title = clip(title, n-4)
-	return line("─ ") + title + line(" "+strings.Repeat("─", max(n-3-lipgloss.Width(title), 0)))
-}
-
 // Pane draws body in a rounded box w cells wide and h tall, border included,
 // with title set into its top edge. The focused pane's border is the accent
 // and the others' are quiet. body must already fit inside the border.
@@ -129,14 +119,14 @@ func (s Styles) Pane(focused bool, w, h int, title, body string) string {
 	if focused {
 		edge = s.Brand
 	}
-	// Render is variadic; EdgeSegment draws with a func(string) string.
-	line := func(t string) string { return edge.Render(t) }
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).
 		BorderForeground(edge.GetForeground()).Width(w).Height(h).MaxHeight(h).Render(body)
-	top, rest, _ := strings.Cut(box, "\n")
-	n := lipgloss.Width(top) - 2
-	if n < 5 {
+	// n is the edge between the corners; a title needs 2 spaces, 1 cell of
+	// title and 1 of edge on each side.
+	n := w - 2
+	if title == "" || n < 5 {
 		return box
 	}
-	return line("╭") + EdgeSegment(line, title, n) + line("╮") + "\n" + rest
+	label := lipgloss.NewLayer(" " + clip(title, n-4) + " ").X(2).Y(0).Z(1).ID("title")
+	return lipgloss.NewCompositor(lipgloss.NewLayer(box).ID("box"), label).Render()
 }

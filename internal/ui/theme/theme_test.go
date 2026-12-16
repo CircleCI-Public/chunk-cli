@@ -64,71 +64,100 @@ func TestNewUsesTheTerminalPalette(t *testing.T) {
 	}
 }
 
-func TestEdgeSegment(t *testing.T) {
-	line := func(s string) string { return s }
-
-	if got := EdgeSegment(line, "title", 11); got != "─ title ───" {
-		t.Errorf("fitting title: got %q", got)
-	}
-
-	long := EdgeSegment(line, "a very long title that cannot fit", 11)
-	if lipgloss.Width(long) != 11 {
-		t.Errorf("long title: width = %d, want 11: %q", lipgloss.Width(long), long)
-	}
-	if !strings.HasSuffix(long, "─") {
-		t.Errorf("long title leaves no trailing edge: %q", long)
-	}
-
-	for _, n := range []int{0, 1, 2, 3, 4} {
-		if got := EdgeSegment(line, "title", n); got != strings.Repeat("─", n) {
-			t.Errorf("n=%d: got %q, want a plain edge", n, got)
-		}
-	}
-	if got := EdgeSegment(line, "", 11); got != strings.Repeat("─", 11) {
-		t.Errorf("empty title: got %q, want a plain edge", got)
-	}
-
-	for _, n := range []int{5, 6, 7, 11, 20} {
-		if got := lipgloss.Width(EdgeSegment(line, "title", n)); got != n {
-			t.Errorf("n=%d: width = %d, want %d", n, got, n)
-		}
-	}
-}
-
 func TestPane(t *testing.T) {
 	st := New(true)
-	for _, dims := range []struct{ w, h int }{{20, 6}, {30, 10}, {10, 5}} {
+
+	top := func(w int, title string) string {
+		out := st.Pane(true, w, 4, title, strings.Join(bodyLines(w-2, 2), "\n"))
+		return ansi.Strip(strings.Split(out, "\n")[0])
+	}
+	assert.Check(t, cmp.Equal(top(13, "title"), "╭─ title ───╮"), "fitting title")
+	// A title wider than the edge is clipped so the line stays w wide and keeps its corner.
+	long := top(13, "a very long title that cannot fit")
+	assert.Check(t, cmp.Equal(lipgloss.Width(long), 13), "long title: %q", long)
+	assert.Check(t, strings.HasSuffix(long, "─╮"), "long title: %q", long)
+	// Fewer than 5 columns inside the corners: no title.
+	for _, w := range []int{3, 4, 5, 6} {
+		plain := "╭" + strings.Repeat("─", w-2) + "╮"
+		assert.Check(t, cmp.Equal(top(w, "title"), plain), "w=%d: want a plain edge", w)
+	}
+	assert.Check(t, cmp.Equal(top(13, ""), "╭"+strings.Repeat("─", 11)+"╮"), "empty title: want a plain edge")
+	for _, dims := range []struct {
+		w int
+		h int
+	}{
+		{
+			w: 7,
+			h: 4,
+		},
+		{
+			w: 8,
+			h: 4,
+		},
+		{
+			w: 9,
+			h: 4,
+		},
+		{
+			w: 13,
+			h: 4,
+		},
+		{
+			w: 22,
+			h: 4,
+		},
+		{
+			w: 20,
+			h: 6,
+		},
+		{
+			w: 30,
+			h: 10,
+		},
+		{
+			w: 10,
+			h: 5,
+		},
+	} {
 		body := strings.Join(bodyLines(dims.w-2, dims.h-2), "\n")
 		out := st.Pane(true, dims.w, dims.h, "title", body)
 		lines := strings.Split(out, "\n")
-		if len(lines) != dims.h {
-			t.Errorf("w=%d h=%d: got %d lines, want %d", dims.w, dims.h, len(lines), dims.h)
-		}
+		assert.Check(t, cmp.Equal(len(lines), dims.h), "w=%d h=%d: line count", dims.w, dims.h)
 		for i, l := range lines {
-			if got := lipgloss.Width(l); got != dims.w {
-				t.Errorf("w=%d h=%d: line %d width = %d, want %d: %q", dims.w, dims.h, i, got, dims.w, l)
-			}
+			assert.Check(t, cmp.Equal(lipgloss.Width(l), dims.w), "w=%d h=%d: line %d width: %q", dims.w, dims.h, i, l)
 		}
 	}
 
 	body := strings.Repeat("x", 18)
 	out := st.Pane(true, 20, 6, "title", body+"\n"+strings.Join(bodyLines(18, 3), "\n"))
 	lines := strings.Split(out, "\n")
-	if ansi.Strip(lines[1]) != "│"+body+"│" {
-		t.Errorf("a body line exactly w-2 wide was rewrapped: %q", lines[1])
-	}
+	assert.Check(t, cmp.Equal(ansi.Strip(lines[1]), "│"+body+"│"), "a body line exactly w-2 wide was rewrapped: %q", lines[1])
 
-	if got := ansi.Strip(strings.Split(st.Pane(true, 20, 6, "title", strings.Join(bodyLines(18, 4), "\n")), "\n")[0]); got != "╭─ title ──────────╮" {
-		t.Errorf("stripped title line = %q", got)
-	}
+	got := ansi.Strip(strings.Split(st.Pane(true, 20, 6, "title", strings.Join(bodyLines(18, 4), "\n")), "\n")[0])
+	assert.Check(t, cmp.Equal(got, "╭─ title ──────────╮"), "stripped title line")
 
 	focused := st.Pane(true, 20, 6, "t", strings.Join(bodyLines(18, 4), "\n"))
 	unfocused := st.Pane(false, 20, 6, "t", strings.Join(bodyLines(18, 4), "\n"))
-	if want := st.Brand.Render("╭"); !strings.HasPrefix(focused, want) {
-		t.Errorf("focused pane does not start with the accent ╭: %q", focused)
-	}
-	if want := st.VDim.Render("╭"); !strings.HasPrefix(unfocused, want) {
-		t.Errorf("unfocused pane does not start with the vdim ╭: %q", unfocused)
+	// The compositor re-encodes a cell's style, so compare the colour: the
+	// line starts with the border's SGR parameter, then ╭.
+	for _, c := range []struct {
+		name string
+		got  string
+		edge lipgloss.Style
+	}{
+		{
+			name: "focused",
+			got:  focused,
+			edge: st.Brand,
+		},
+		{
+			name: "unfocused",
+			got:  unfocused,
+			edge: st.VDim,
+		},
+	} {
+		want, _, _ := strings.Cut(c.edge.Render("╭"), "╭")
+		assert.Check(t, strings.HasPrefix(c.got, want+"╭"), "%s pane does not start with its edge colour then ╭: %q", c.name, c.got)
 	}
 }
 
