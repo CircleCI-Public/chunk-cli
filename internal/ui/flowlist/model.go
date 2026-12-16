@@ -481,7 +481,7 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 			m.ask, m.askTitle = f.ID, f.Title
 		}
 		return nil
-	case "ctrl+c", "q", "esc":
+	case "ctrl+c", "q":
 		return func() tea.Msg { return QuitMsg{} }
 	case "enter":
 		if f, ok := m.selected(); ok {

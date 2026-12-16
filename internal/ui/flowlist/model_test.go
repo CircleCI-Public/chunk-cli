@@ -288,14 +288,14 @@ func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
 func TestHostMessages(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := newDriver(t, fixed(), preview)
-		// There is no other screen to switch to.
-		for _, key := range []tea.KeyPressMsg{press('2'), press(tea.KeyTab)} {
+		// There is no other screen to switch to, and esc never quits.
+		for _, key := range []tea.KeyPressMsg{press('2'), press(tea.KeyTab), press(tea.KeyEscape)} {
 			_, cmd := d.m.Update(key)
 			assert.Check(t, cmd == nil, "%s did something", key.String())
 		}
 		d.send(press('n'))
 		assert.Check(t, cmp.DeepEqual(d.next(), flowlist.NewMsg{}), "n did not emit NewMsg")
-		for _, key := range []tea.KeyPressMsg{press('q'), press(tea.KeyEscape), {Code: 'c', Mod: tea.ModCtrl}} {
+		for _, key := range []tea.KeyPressMsg{press('q'), {Code: 'c', Mod: tea.ModCtrl}} {
 			d.send(key)
 			assert.Check(t, cmp.DeepEqual(d.next(), flowlist.QuitMsg{}), "%s must ask the host to quit, not tea.Quit", key.String())
 		}

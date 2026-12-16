@@ -93,6 +93,14 @@ func TestQuitKeyCancels(t *testing.T) {
 	assert.Assert(t, cmd != nil, "q should return a quit cmd")
 }
 
+func TestEscDoesNotQuit(t *testing.T) {
+	cancelled := false
+	m := New(basePrompts(), 2, func() { cancelled = true })
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	assert.Check(t, !cancelled, "esc must not call cancelFn")
+	assert.Check(t, cmd == nil, "esc must not return a cmd")
+}
+
 func TestRenderShowsAllPrompts(t *testing.T) {
 	m := send(New(basePrompts(), 2, func() {}), tea.WindowSizeMsg{Width: 80, Height: 24})
 

@@ -62,6 +62,8 @@ type keyMap struct {
 	// StopBuild releases the plan's claim, so the worker stops, after a y.
 	StopBuild key.Binding
 	Quit      key.Binding
+	// Back returns to the host, which keeps the screen.
+	Back key.Binding
 }
 
 // keys returns the screen's bindings as they stand for the current focus and
@@ -120,27 +122,28 @@ func (m Model) keys() keyMap {
 	k.EndWontDo = key.NewBinding(key.WithKeys("w"))
 	k.EndDuplicate = key.NewBinding(key.WithKeys("d"))
 
-	// Esc leaves, unless it has a comment to cancel, a selection to clear or a
-	// question to answer no to. q leaves wherever no text is being typed. A
-	// screen with a host goes back to it, and leaving stops nothing: the host
-	// keeps the screen, and chunk works on. One without closes, asking first
-	// when that would drop comments or a message.
-	quit := "quit"
-	if m.back {
-		quit = "back"
-	}
+	// Esc and q go back to the host, unless there is a comment to cancel, a
+	// selection to clear or a question to answer no to; q only where no text
+	// is being typed. Going back stops nothing: the host keeps the screen.
+	back := "back"
 	if m.inbox {
-		quit = "back to plans"
+		back = "back to plans"
 	}
+	idle := !m.commenting && !m.confirming && !m.askingReason && !m.selecting()
+	qWorks := m.focus == panePlan || m.created
+	k.Back = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", back))
+	if qWorks {
+		k.Back = key.NewBinding(key.WithKeys("esc", "q"), key.WithHelp("esc", back))
+	}
+	k.Back.SetEnabled(m.back && idle)
+	// A screen with no host quits on ctrl+c, and on q where no text is typed.
+	// A hosted screen does not answer ctrl+c.
+	k.Quit = key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit"))
+	if idle && qWorks {
+		k.Quit = key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit"))
+	}
+	k.Quit.SetEnabled(!m.back)
 	k.Switch.SetEnabled(m.inbox)
-	k.Quit = key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", quit))
-	if !m.commenting && !m.confirming && !m.askingReason && !m.selecting() {
-		keys := []string{"esc", "ctrl+c"}
-		if m.focus == panePlan || m.created {
-			keys = append(keys, "q")
-		}
-		k.Quit = key.NewBinding(key.WithKeys(keys...), key.WithHelp("esc", quit))
-	}
 
 	// The plan's keys act in the plan only; the Overview has its own.
 	inPlan := m.focus == panePlan && !m.commenting
@@ -314,7 +317,7 @@ func (k keyMap) ShortHelp() []key.Binding {
 	}
 	hints = append(hints, moves...)
 	return append(hints,
-		k.Focus, k.SendPlan, k.Resume, k.StopBuild, k.Quit, k.Chat, k.End, k.DeletePlan,
+		k.Focus, k.SendPlan, k.Resume, k.StopBuild, k.Back, k.Quit, k.Chat, k.End, k.DeletePlan,
 		k.SectionBack, k.Delete, k.Resolve, prev, k.ExtendUp, k.PageUp, k.RequestPageUp,
 	)
 }

@@ -20,7 +20,7 @@ func (m Model) keys() keyMap {
 		Open:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open")),
 		Resume: key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "claim")),
 		New:    key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "new plan")),
-		Quit:   key.NewBinding(key.WithKeys("q", "esc"), key.WithHelp("q", "quit")),
+		Quit:   key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 
 		Chat:   key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "chat")),
 		Delete: key.NewBinding(key.WithKeys("X"), key.WithHelp("X", "delete plan")),

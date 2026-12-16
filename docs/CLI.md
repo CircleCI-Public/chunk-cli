@@ -239,10 +239,7 @@ chunk
   a key means the same thing on both screens. `↑↓←→` and `j k h l` move,
   `g`/`G` and `home`/`end` go to the top and bottom, `pgup`/`pgdn` page and
   `ctrl+u`/`ctrl+d` page by half. `enter` goes in or confirms and `esc` goes
-  back one level, cancelling a comment or prompt first when there is one, and
-  leaves from the top; where leaving would drop unsent
-  comments or a request it asks first. `q` quits wherever no text is being
-  typed and `ctrl+c` always quits. `ctrl+o` shows a chat beside any
+  back one level, cancelling a comment, selection or prompt first when there is one; `esc` never quits, so where there is nowhere to go back to it does nothing. `q`, wherever no text is being typed, closes the screen: a plan opened from the list goes back to it, and the list, or a screen run on its own, quits. `ctrl+c` always quits, from any screen; where that would drop unsent comments or a request it asks for a second press first. `ctrl+o` shows a chat beside any
   screen, and hides it. A lowercase key is the common action and its
   capital the bigger one (`n` and `N` go to the next and previous comment). Plain letters are never actions while a text
   box has focus. Footer hints read `key action`, in lowercase.
@@ -578,14 +575,14 @@ chunk
   chunk cannot read the plans' parents the list is shown flat, with `sub-plans
   unavailable` under it. `Enter` opens the `chunk factory plan` screen on the
   selected flow's plan, and `n` on a new one, to plan the change on a factory
-  worker before it is built. `q` or `esc` quits. Opening a plan only reads it: no worker claims it
+  worker before it is built. `q` quits. Opening a plan only reads it: no worker claims it
   until you send a new plan's title and request, or press `R` on a plan
   nobody holds and no blocker is active on; a plan made here records the
   project the dashboard was opened in, and its GitHub repository, in factory;
   a plan another session or worker holds shows who holds it rather than being
-  taken over. `esc` or `ctrl+c` goes back
-  to the plans with the plan kept; `ctrl+p` does too, to
-  switch to another plan. Each opened plan keeps its own activity. An approved plan's screen stays open on its Overview, which
+  taken over. `esc` or `q` goes back
+  to the plans with the plan kept; `ctrl+p` does too, to switch to another
+  plan. `ctrl+c` quits. Each opened plan keeps its own activity. An approved plan's screen stays open on its Overview, which
   follows the build from factory. Quitting with a request or comments unsent
   in any plan asks for a second `ctrl+c`; plans and saved comments stay in
   factory, and each plan's worker keeps planning after chunk closes, but the

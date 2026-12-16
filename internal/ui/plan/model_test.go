@@ -2562,8 +2562,9 @@ func TestBackClosesAtOnceAndKeepsWhatIsUnsent(t *testing.T) {
 	m = drive(t, m, press("c"))
 	m = typeText(t, m, "too vague")
 	m = drive(t, m, press("enter"))
-	h := m.keys().Quit.Help()
+	h := m.keys().Back.Help()
 	assert.Check(t, cmp.Equal(h.Key+" "+h.Desc, "esc back"))
+	assert.Check(t, cmp.Equal(m.keys().Quit.Enabled(), false))
 
 	m, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	if got, ok := closedBy(cmd); !ok || got.Approved {
@@ -2572,6 +2573,24 @@ func TestBackClosesAtOnceAndKeepsWhatIsUnsent(t *testing.T) {
 	if len(m.comments) != 1 {
 		t.Errorf("closing dropped the comment: %+v", m.comments)
 	}
+
+	// q on the plan pane goes back at once too, and keeps the comment.
+	m, cmd = m.Update(press("q"))
+	if got, ok := closedBy(cmd); !ok || got.Approved {
+		t.Fatalf("q closed with %+v, %v", got, ok)
+	}
+	if len(m.comments) != 1 {
+		t.Errorf("q dropped the comment: %+v", m.comments)
+	}
+
+	// While a comment is written q is text, not a way out.
+	m = drive(t, m, press("c"))
+	m, cmd = m.Update(press("q"))
+	if _, ok := closedBy(cmd); ok {
+		t.Error("q while commenting closed the screen")
+	}
+	// c reopens the queued comment for editing, so q lands after its text.
+	assert.Check(t, strings.HasSuffix(m.commentInput.Value(), "q"), m.commentInput.Value())
 }
 
 func TestBackEscLeavesWhileAWorkerWorks(t *testing.T) {
@@ -4474,32 +4493,33 @@ func idlePlan(t *testing.T) Model {
 	return m
 }
 
-// With no host to go back to, esc closes the screen when it has nothing
-// else to do, asking first when that would drop something unsent.
-func TestEscQuitsAScreenWithNoHost(t *testing.T) {
+// With no host to go back to, esc never quits; q closes the screen when no
+// text is being typed, asking first when that would drop something unsent.
+func TestEscNeverQuitsAScreenWithNoHost(t *testing.T) {
 	t.Parallel()
 	m := idlePlan(t)
-	if view := ansi.Strip(m.Content()); !strings.Contains(view, "esc quit") {
-		t.Errorf("the footer does not say esc quits:\n%s", view)
+	m = drive(t, m, press("tab"))
+	view := ansi.Strip(m.Content())
+	if !strings.Contains(view, "q quit") || strings.Contains(view, "esc quit") {
+		t.Errorf("the footer should say q quit, not esc quit:\n%s", view)
 	}
-	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); cmd == nil {
-		t.Fatal("esc with nothing unsent did not quit")
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if _, ok := closedBy(cmd); ok {
+		t.Fatal("esc with nothing to cancel closed the screen")
 	}
 
-	m = drive(t, m, press("tab"))
 	m = drive(t, m, press("c"))
 	m = typeText(t, m, "too vague")
 	m = drive(t, m, press("enter"))
-	var cmd tea.Cmd
-	m, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m, cmd = m.Update(press("q"))
 	if cmd != nil {
-		t.Fatal("esc with an unsent comment quit at once")
+		t.Fatal("q with an unsent comment quit at once")
 	}
-	if view := ansi.Strip(m.Content()); !strings.Contains(view, "1 unsent comment will be lost. Press esc again") {
-		t.Errorf("no warning naming esc about the unsent comment:\n%s", view)
+	if view := ansi.Strip(m.Content()); !strings.Contains(view, "1 unsent comment will be lost. Press q again") {
+		t.Errorf("no warning naming q about the unsent comment:\n%s", view)
 	}
-	if _, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape}); cmd == nil {
-		t.Error("a second esc did not quit")
+	if _, cmd := m.Update(press("q")); cmd == nil {
+		t.Error("a second q did not quit")
 	}
 }
 

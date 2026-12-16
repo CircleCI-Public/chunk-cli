@@ -1027,6 +1027,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		// Before Quit, so esc keeps the plan rather than leaving.
 		return m.answerReason(msg, k)
 	}
+	if key.Matches(msg, k.Back) {
+		return m, closed(m.Approved, m.Worker)
+	}
 	if key.Matches(msg, k.Quit) {
 		return m.quit(msg.String())
 	}
@@ -1277,12 +1280,8 @@ func (m Model) askToApprove() Model {
 
 // quit closes the screen, unless that would drop comments or a message the
 // developer has not sent, when it asks for a second press of the same key
-// first. A screen its host keeps loses nothing by closing, so it closes at
-// once.
+// first.
 func (m Model) quit(pressed string) (Model, tea.Cmd) {
-	if m.back {
-		return m, closed(m.Approved, m.Worker)
-	}
 	if unsent := m.unsent(); unsent != "" && !m.quitting {
 		m.quitting, m.confirming = true, false
 		m.status = warn(fmt.Sprintf("Your %s will be lost. Press %s again to quit.", unsent, pressed))

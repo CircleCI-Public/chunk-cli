@@ -9,7 +9,7 @@ import (
 type keyMap struct {
 	// Flows shows the flow list from a plan screen, to switch to another plan.
 	Flows key.Binding
-	// ForceQuit confirms quitting when plans have unsent input.
+	// ForceQuit quits from any screen, asking first when plans have unsent input.
 	ForceQuit key.Binding
 	// Chat shows the chat with the keyboard, gives it the keyboard back
 	// when the screen beside it has it, and hides it when it has it.
