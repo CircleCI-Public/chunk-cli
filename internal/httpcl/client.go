@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -64,6 +65,9 @@ type Config struct {
 	// AuthHeader overrides the header name for AuthToken (e.g. "Circle-Token", "x-api-key").
 	// When set, the token is sent as the raw header value (not "Bearer ...").
 	AuthHeader string
+	// BearerPrefix, when set, sends AuthToken as a Bearer token for routes
+	// that start with it, whatever AuthHeader says.
+	BearerPrefix string
 	// UserAgent sets the User-Agent header on every request.
 	UserAgent string
 	// Timeout is the per-request timeout. Defaults to 30s.
@@ -109,6 +113,7 @@ type Client struct {
 	reloadMu         sync.Mutex
 	reloadToken      func() (string, error)
 	authHeader       string
+	bearerPrefix     string
 	userAgent        string
 	timeout          time.Duration
 	retryOn429Budget time.Duration
@@ -225,6 +230,7 @@ func New(cfg Config) *Client {
 		authToken:        cfg.AuthToken,
 		reloadToken:      cfg.ReloadToken,
 		authHeader:       cfg.AuthHeader,
+		bearerPrefix:     cfg.BearerPrefix,
 		userAgent:        cfg.UserAgent,
 		timeout:          timeout,
 		retryOn429Budget: cfg.RetryOn429Budget,
@@ -325,7 +331,8 @@ func (c *Client) attempt(ctx context.Context, r Request, u *url.URL, bodyBytes [
 
 	tok := c.token()
 	if tok != "" {
-		if c.authHeader != "" {
+		bearer := c.bearerPrefix != "" && strings.HasPrefix(r.route, c.bearerPrefix)
+		if c.authHeader != "" && !bearer {
 			req.Header.Set(c.authHeader, tok)
 		} else {
 			req.Header.Set("Authorization", "Bearer "+tok)

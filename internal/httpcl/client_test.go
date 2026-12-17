@@ -107,6 +107,32 @@ func TestCallCustomAuthHeader(t *testing.T) {
 	assert.Equal(t, status, 200)
 }
 
+func TestCallBearerPrefix(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v3/x" {
+			assert.Check(t, cmp.Equal(r.Header.Get("Authorization"), "Bearer tok"))
+			assert.Check(t, cmp.Equal(r.Header.Get("Circle-Token"), ""))
+		} else {
+			assert.Check(t, cmp.Equal(r.Header.Get("Authorization"), ""))
+			assert.Check(t, cmp.Equal(r.Header.Get("Circle-Token"), "tok"))
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := hc.New(hc.Config{
+		BaseURL:      srv.URL,
+		AuthToken:    "tok",
+		AuthHeader:   "Circle-Token",
+		BearerPrefix: "/api/v3/",
+	})
+
+	for _, route := range []string{"/api/v3/x", "/api/v2/me"} {
+		_, err := c.Call(context.Background(), hc.NewRequest("GET", route))
+		assert.NilError(t, err)
+	}
+}
+
 func TestHeaderOverridesDefault(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Client defaults to "application/json"; a per-request Header must

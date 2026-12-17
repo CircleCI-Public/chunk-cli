@@ -283,9 +283,9 @@ func TestSidecarsExecHappyPath(t *testing.T) {
 	assert.NilError(t, err)
 	assert.Equal(t, body["command"], "echo")
 
-	// Verify Circle-Token auth on exec (no more Bearer)
-	assert.Assert(t, execReqs[0].Header.Get("Circle-Token") != "",
-		"expected Circle-Token auth on exec request")
+	assert.Assert(t, strings.HasPrefix(execReqs[0].Header.Get("Authorization"), "Bearer "),
+		"expected Bearer auth on exec request")
+	assert.Equal(t, execReqs[0].Header.Get("Circle-Token"), "")
 }
 
 func TestSidecarsAddSSHKeyFromString(t *testing.T) {

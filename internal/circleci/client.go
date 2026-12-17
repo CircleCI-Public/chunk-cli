@@ -58,6 +58,7 @@ func NewClient(cfg Config) (*Client, error) {
 		BaseURL:          cfg.BaseURL,
 		AuthToken:        cfg.Token,
 		AuthHeader:       "Circle-Token",
+		BearerPrefix:     "/api/v3/",
 		UserAgent:        version.UserAgent(),
 		RetryOn429Budget: 30 * time.Second,
 		OnWarn:           cfg.OnWarn,

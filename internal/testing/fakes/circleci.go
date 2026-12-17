@@ -259,6 +259,9 @@ func (f *FakeCircleCI) handleGetCurrentUser(c *gin.Context) {
 func (f *FakeCircleCI) requireToken(c *gin.Context) bool {
 	token := c.GetHeader("Circle-Token")
 	if token == "" {
+		token = strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
+	}
+	if token == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"message": "Unauthorized"})
 		return false
 	}

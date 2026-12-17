@@ -72,7 +72,7 @@ func TestGone_410ProducesUpgradeError(t *testing.T) {
 // in the 410 body is surfaced in the CLI error output.
 func TestGone_410WithServerMessageInOutput(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Circle-Token") == "" {
+		if r.Header.Get("Authorization") == "" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
