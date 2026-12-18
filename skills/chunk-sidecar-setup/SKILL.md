@@ -1,7 +1,7 @@
 ---
 name: chunk-sidecar-setup
-description: Use when the user says "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "set up smarter testing from scratch", "sidecar onboarding", "new sidecar environment", or "I've never used a chunk sidecar before". Also invoked by the chunk-sidecar skill when first-time setup is selected. This is the interactive onboarding wizard — it covers auth, orgID, sidecar creation, dependency installation, snapshot creation, and handoff to the dev loop.
-version: 1.0.0
+description: Use when the user says "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "set up smarter testing from scratch", "sidecar onboarding", "new sidecar environment", or "I've never used a chunk sidecar before". Also invoked by the chunk-sidecar skill when first-time setup is selected. This is the interactive onboarding wizard — it covers auth, orgID, sidecar creation, and writing and testing the repo's .chunk/setup script, then either sends factory users to create a factory environment in the web UI or creates a snapshot and hands off to the dev loop.
+version: 1.1.0
 allowed-tools:
   - Bash(chunk --version)
   - Bash(chunk auth status)
@@ -16,6 +16,12 @@ allowed-tools:
   - Bash(test -n*)
   - Bash(git remote get-url origin)
   - Bash(basename*)
+  - Bash(git add .chunk/setup)
+  - Bash(git commit:*)
+  - Bash(git push:*)
+  - Bash(git branch --show-current)
+  - Bash(git symbolic-ref:*)
+  - Bash(gh pr create:*)
   - Read
   - Write
   - Edit
@@ -29,8 +35,10 @@ This skill walks you through setting up a `chunk` sidecar from scratch. A sideca
 
 **What you'll have by the end:**
 - Auth and credentials verified
-- A running sidecar with your project's dependencies installed
-- A reusable snapshot so future sessions start in seconds
+- A tested `.chunk/setup` script that installs your project's dependencies
+- A running sidecar that has run it
+- For plain chunk users: a reusable snapshot so future sessions start in seconds
+- For factory users: the script on your default branch and the steps to create a factory environment in the web UI
 - `chunk validate` confirmed passing on the sidecar
 
 Work through the stages in order. At each decision point, call `AskUserQuestion` as specified. Do not skip ahead.
@@ -162,29 +170,102 @@ After sync, run `chunk sidecar current --json` and show the user the resolved `w
 
 ---
 
-## Stage 5 — Install Dependencies
+## Stage 5 — Write `.chunk/setup`
 
+`.chunk/setup` is a bash script in the repo that installs everything the project needs on a fresh Linux machine. You write it, then prove it on the sidecar from Stage 4.
+
+In a factory session, factory runs `bash .chunk/setup` (not a login shell) from the root of each repo's worktree before the session starts. A script that fails or runs too long does not stop the session, which starts without what the script did not finish (see F4 for where its output goes). A background service the script starts keeps running into the session. On the plain chunk path the script runs only when you run it (Stage 5d).
+
+### 5a. Read the repo to learn what to install
+
+Read, with Read, Glob and Grep (not the sidecar):
+
+- `.circleci/config.yml`: the executor image, and the install and setup `run` steps
+- lockfiles: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `uv.lock`, `poetry.lock`, `requirements*.txt`, `Gemfile.lock`, `Cargo.lock`
+- version pins: `.nvmrc`, `.node-version`, `.tool-versions`, `.python-version`, `rust-toolchain.toml`, the `go` line of `go.mod`
+- `.env.example` (and similar env templates) and the secrets they name
+- databases, caches and other services the tests or dev server need
+- Nix flakes, devenv or direnv
+- install notes in the README, CONTRIBUTING and AGENTS.md
+
+If `.chunk/setup` already exists, update it rather than replace it, and keep any behaviour you cannot verify.
+
+### 5b. Rules for the script
+
+Tell yourself these before writing, and put them in the script's header comment:
+
+- It is bash, run from the repo root (`bash .chunk/setup`), and non-interactive: no prompts; pass `-y` or `DEBIAN_FRONTEND=noninteractive` where a tool would ask.
+- It is safe to rerun on top of the snapshot it produced: a second run on a machine that already ran it finishes quickly and succeeds. Guard each machine-wide install (`command -v tool`, a version check) so it runs only when missing.
+- Machine-wide steps (system packages, toolchains, global tools) come first. Per-worktree steps (dependency install, codegen) come after, because the script runs again in every session worktree.
+- It never touches git: no fetch, checkout, pull or reset, and it never authenticates a user (no logins, no `chunk auth`).
+- It is safe to snapshot as well as to run twice: it installs dependencies and tools only, and bakes in no per-session or per-plan state and no credentials or secrets (those come from the environment's context when a session runs). A step that needs a secret or a private registry does not belong in it: leave it out and tell the user (see the cases below).
+- Check whether a system package is installed before running `apt-get update` / `apt-get install -y`, so a rerun does not refresh the package index.
+- When a later step needs a tool the script just installed, source the installer's profile script or call the tool by its full path: the install does not change the running script's environment.
+- Put installed binaries in `$HOME/.local/bin`: rc-file edits do not reach the session.
+- Copy env templates without overwriting: `[ -f .env ] || cp -- .env.example .env` (not `cp -n`).
+- Print a line before each major step and time it, so the log shows which step is slow or failed.
+- Every command must finish: no foreground servers, watchers or prompts. A service the tests need may be started in the background (it keeps running into the session), tuned for speed over durability (for Postgres, `fsync = off`, `synchronous_commit = off`), and the script must not wait on it.
+- Keep the cold run to a few minutes: factory stops a script that runs too long.
+
+### 5c. Write it
+
+Write `.chunk/setup` with the Write tool, shaped like this skeleton and filled with the commands the repo needs (this one is for a pnpm repo with an `.nvmrc`):
+
+```bash
+#!/usr/bin/env bash
+# .chunk/setup: idempotent; run from the repo root; never touches git.
+# Installs dependencies and tools only. No per-session or per-plan state, no credentials or
+# secrets: those come from the environment's context when a session runs.
+set -euo pipefail
+
+step() { echo "==> $*"; }
+
+# machine-wide: installs only what is missing, so a rerun is quick
+step "system packages"
+if ! command -v curl >/dev/null; then
+  sudo apt-get update && sudo apt-get install -y curl
+fi
+
+step "node"
+if ! command -v node >/dev/null || [ "$(node -v)" != "v$(cat .nvmrc)" ]; then
+  # install the pinned Node version (write the right command for this image)
+  :
+fi
+step "pnpm"
+command -v pnpm >/dev/null || npm install -g pnpm
+
+# per-worktree: runs again in every session worktree
+step "pnpm install"
+time pnpm install --frozen-lockfile
 ```
-AskUserQuestion:
-  header: "Dependencies"
-  question: "How should we install your project's dependencies on the sidecar?"
-  options:
-    - "Auto-detect with chunk sidecar setup"  ← Recommended
-      description: "chunk detects your stack (Go, Node, Python, etc.) and runs
-                    the right install commands automatically."
-      → run: chunk sidecar setup --dir .
-    - "I'll specify the install commands"
-      description: "Run custom commands on the sidecar (e.g. 'go mod download')."
-      → ask user for commands
-        run each via: chunk validate --remote --cmd "<cmd>"
-    - "Skip — deps are already in the base image"
-      description: "Your sidecar image already has everything installed."
-      → skip to Stage 6
+
+Replace the `:` with the real install command for the image; do not leave it in the script. Drop the `curl` block if the repo needs no system package.
+
+### 5d. Test it on the sidecar, twice
+
+Sync the script to the sidecar, then run it twice, timing each run. These are the same commands Stages 4 and 7 use:
+
+```bash
+chunk sidecar sync
+chunk validate --remote --cmd "bash -c 'time bash .chunk/setup'"   # run 1: cold
+chunk validate --remote --cmd "bash -c 'time bash .chunk/setup'"   # run 2: warm
 ```
+
+If the command does not start in the repo root on the sidecar, run `chunk sidecar current --json`, read `workspace`, and prefix the command with `cd <workspace> &&`. Report both times to the user ("cold 70s, warm 3s"). The warm run should download nothing and reinstall nothing. Then check the tools the script installed from a clean login shell, one `command -v` path and version per tool; never dump the environment (it may hold secrets):
+
+```bash
+chunk validate --remote --cmd "env -i HOME=\$HOME bash -lc 'node -v && pnpm -v'"
+```
+
+Whenever you edit the script, `chunk sidecar sync` again before the next run.
+
+- **Case: the second run fails, or is not much faster than the first** (it fails, or takes more than half the first run's time when the first took 10 seconds or more): the script is not rerunnable. Find the unguarded step, fix the script, sync, and rerun both runs. Do not move on until the second run succeeds and is much faster.
+- **Case: the first run fails:** read the output, fix the script, sync, and rerun both.
+- **Case: no `.circleci/config.yml`, lockfile or version pin:** write the minimal script: the shebang, the header comment and `set -euo pipefail`, with a comment `# nothing inferred: add install commands here`. Run it twice as above. Tell the user plainly what you could not infer ("no CI config, lockfile or version pin found, so the script installs nothing yet") and ask what the project needs before continuing.
 
 ### Install circleci-testsuite (Smarter Testing)
 
-After dependency install, check locally:
+After the script has run twice, check locally:
 
 ```bash
 ls .circleci/test-suites.yml 2>/dev/null && echo "FOUND" || echo "NOT_FOUND"
@@ -214,12 +295,8 @@ If `test-suites.yml` was found locally, recommend "Yes" in the question text.
 
 **Do this before running validate.** Nothing routes to the sidecar until a command
 is marked `remote: true` in `.chunk/config.json`, and the sidecar now being up
-does not mark anything on its own:
-
-- `chunk sidecar setup` (Stage 5, auto-detect path) marks only `install` and
-  gate-role commands.
-- The "I'll specify the install commands" and "Skip" paths in Stage 5 mark nothing
-  at all.
+does not mark anything on its own. Writing and running `.chunk/setup` (Stage 5)
+marks nothing.
 
 So check what is marked, then mark the rest:
 
@@ -262,7 +339,24 @@ When it passes, tell the user: "Validate passed. Your sidecar environment is hea
 
 ---
 
+## Choose Your Path
+
+```
+AskUserQuestion:
+  header: "Factory"
+  question: "Do you use factory (factory environments and plans) for this repo?"
+  options:
+    - "No — plain chunk sidecar"
+      → continue with Stage 8 and Stage 9
+    - "Yes — I use factory"
+      → skip Stages 8 and 9 (no snapshot for factory users); continue with the Factory Path
+```
+
+---
+
 ## Stage 8 — Create a Snapshot
+
+*Plain chunk path only: factory users skip this stage.*
 
 A snapshot saves the current sidecar state as a reusable image. Future sessions create a new sidecar from this snapshot and skip the whole install process — typically 30 seconds to a working environment instead of several minutes.
 
@@ -309,6 +403,8 @@ they wonder where their formatting went.
 
 ## Stage 9 — Launch From Snapshot
 
+*Plain chunk path only: factory users skip this stage.*
+
 Create a fresh sidecar from the snapshot — this is the clean environment you'll use going forward:
 
 ```bash
@@ -324,19 +420,93 @@ chunk validate
 
 This second validate confirms the snapshot boots correctly and your code is in sync.
 
+## Factory Path
+
+Only for users who answered "Yes" in Choose Your Path. Do not create a snapshot: factory runs `.chunk/setup` in each new session's worktree before the session starts.
+
+### F1. Commit the script
+
+```bash
+git add .chunk/setup
+git commit -m "Add .chunk/setup"
+```
+
+If `git add` says the path is ignored, stop, show the user the message and ask how to proceed; do not force-add.
+
+### F2. Ask before pushing
+
+Factory checks out the default branch for new sessions, so the script has to get there. Find the default branch and the current one:
+
+```bash
+git symbolic-ref --short refs/remotes/origin/HEAD    # prints origin/<default>; strip "origin/"
+git branch --show-current
+```
+
+If `git symbolic-ref` fails, ask the user for the default branch name. Then ask:
+
+```
+AskUserQuestion:
+  header: "Push"
+  question: "Sessions run .chunk/setup from <default>. How should it get there?"
+  options:
+    - "Push to <default>"   (offer only when the current branch is <default>)
+      → git push origin <default>
+    - "Push a branch and open a PR"
+      → git push origin HEAD:refs/heads/chunk-setup
+        gh pr create --base <default> --head chunk-setup --title "Add .chunk/setup" --body "Setup script for the factory environment."
+        then tell the user: sessions have no script until the PR merges, and
+        the PR carries every commit on the current branch
+```
+
+If the current branch is not `<default>`, offer only the PR option. If `git push origin <default>` is rejected (a protected branch), say so and fall back to the PR option. Never push without the user's answer.
+
+### F3. Create the environment in the web UI
+
+Take OWNER/NAME from:
+
+```bash
+git remote get-url origin
+```
+
+(`https://github.com/OWNER/NAME.git` and `git@github.com:OWNER/NAME.git` both give `OWNER/NAME`.) If there is no `origin`, or the URL does not parse that way, ask the user for OWNER/NAME. Then tell the user to create the environment on the factory environments page of the CircleCI web UI, with:
+
+- a name
+- the repo `OWNER/NAME`
+- optionally a size
+- a context only if sessions need secrets (it is optional)
+
+No snapshot is needed. You cannot create it for them: the skill runs no factory command.
+
+Then tell the user how a plan uses it: when they hand a plan to a worker in the web UI, they pick this environment under **Sidecar environment** (the default is **Default image**) and choose **Claim with** the sidecar; from the CLI, `factory flow claim-on-sidecar PLAN --environment ENV`. Factory does not pick an environment for them.
+
+### F4. What to expect
+
+Tell the user: a failing script does not stop a session (see Stage 5), and its output is in the setup log on the sidecar. To change it, edit it, sync and rerun it twice on the sidecar (Stage 5d), commit, and ask before pushing again (F2).
+
 ---
 
 ## Done — You're Ready
 
-When Stage 9 validate passes, tell the user:
+When Stage 9 validate passes (plain chunk path), tell the user:
 
 > Setup complete. Here's what was configured:
 >
 > - OrgID: saved to `.chunk/config.json`
+> - Setup script: `.chunk/setup`, tested twice on the sidecar
 > - Snapshot ID: `<snapshot-id>` saved as `validation.sidecarImage` in `.chunk/config.json`
 > - Active sidecar: running and passing validate
 >
 > **Going forward:** run `/chunk-sidecar` to start the dev loop. It will detect your snapshot and offer to launch a new sidecar automatically when needed. For the tight loop: sync → validate, repeat with each set of local edits.
+
+When you have told the user to create the environment (Factory Path F3), tell the user:
+
+> Setup complete. Here's what was configured:
+>
+> - OrgID: saved to `.chunk/config.json`
+> - Setup script: `.chunk/setup`, tested twice on the sidecar, on `<default>` (or in the open PR)
+> - Factory environment: create it in the web UI with the repo `<OWNER/NAME>`, then pick it as the sidecar environment when you hand a plan to a worker; each new session runs the script
+>
+> **Going forward:** change `.chunk/setup` and push it to `<default>`; each new session runs the current script.
 
 ---
 
@@ -346,5 +516,6 @@ When Stage 9 validate passes, tell the user:
 - **Auth errors (401/403, "token invalid")** — run `chunk auth status`. If the CircleCI token is stale or missing, re-run `chunk auth login` ([Logging in](#logging-in)). Never dump env vars.
 - **`permission denied (publickey)` on sync or exec** — run `chunk sidecar add-ssh-key --public-key-file ~/.ssh/chunk_ai.pub`. If it persists, tell the user to remove `~/.ssh/chunk_ai*` to regenerate the keypair on next use.
 - **`context deadline exceeded`** — sidecar is unhealthy. Run `chunk sidecar forget` and restart from Stage 4 with a new sidecar.
-- **Missing binary after `chunk sidecar setup`** — install with `chunk validate --remote --cmd "<install>"`, verify with `chunk validate`, then re-snapshot (Stage 8 onward).
+- **Missing binary after the script ran** — add the install to `.chunk/setup`, sync, rerun it twice (Stage 5d), then re-snapshot (Stage 8 onward) or, for factory, commit and push it to `<default>`.
 - **Snapshot `--image` won't boot a new sidecar** — snapshot IDs are org-scoped. Confirm the new sidecar is being created in the same org as the snapshot. Run `chunk sidecar snapshot list` to verify available IDs.
+- **A factory session is missing a tool or dependency** — read the setup log on the sidecar (F4), reproduce it by running the script twice on the sidecar (Stage 5d), and fix it per Stage 5b. Commit and push (asking first).

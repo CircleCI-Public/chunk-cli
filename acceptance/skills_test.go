@@ -7,10 +7,20 @@ import (
 	"testing"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/binary"
 	testenv "github.com/CircleCI-Public/chunk-cli/internal/testing/env"
 )
+
+// skillNames lists every skill that "chunk skill install" installs.
+var skillNames = []string{
+	"chunk-review",
+	"chunk-testing-gaps",
+	"chunk-sidecar",
+	"chunk-sidecar-setup",
+	"debug-ci-failures",
+}
 
 func TestSkillsInstall(t *testing.T) {
 	env := testenv.NewTestEnv(t)
@@ -28,11 +38,18 @@ func TestSkillsInstall(t *testing.T) {
 	assert.Assert(t, strings.Contains(combined, "claude:"),
 		"expected per-agent output for claude, got: %s", combined)
 
-	for _, name := range []string{"chunk-review", "chunk-testing-gaps", "chunk-sidecar", "debug-ci-failures"} {
+	for _, name := range skillNames {
 		skillFile := filepath.Join(claudeDir, "skills", name, "SKILL.md")
 		info, err := os.Stat(skillFile)
 		assert.NilError(t, err, "expected skill %s to exist", name)
 		assert.Assert(t, info.Size() > 0, "expected skill %s to be non-empty", name)
+	}
+
+	content, err := os.ReadFile(filepath.Join(claudeDir, "skills", "chunk-sidecar-setup", "SKILL.md"))
+	assert.NilError(t, err)
+	assert.Check(t, strings.HasPrefix(string(content), "---\n"), "frontmatter")
+	for _, s := range []string{"first time sidecar", "set up chunk sidecar", "Bash(chunk sidecar:*)"} {
+		assert.Check(t, cmp.Contains(string(content), s), "frontmatter missing %q", s)
 	}
 }
 
@@ -88,6 +105,7 @@ func TestSkillsList(t *testing.T) {
 		"expected 'debug-ci-failures' in output, got: %s", combined)
 	assert.Assert(t, strings.Contains(combined, "chunk-sidecar"),
 		"expected 'chunk-sidecar' in output, got: %s", combined)
+	assert.Check(t, cmp.Contains(combined, "chunk-sidecar-setup"))
 	// Should show per-agent status.
 	assert.Assert(t, strings.Contains(combined, "claude:"),
 		"expected per-agent status for claude, got: %s", combined)
@@ -103,6 +121,7 @@ func TestSkillsListShowsDescriptions(t *testing.T) {
 	// Check for a fragment from one of the descriptions.
 	assert.Assert(t, strings.Contains(combined, "mutation test"),
 		"expected skill description in output, got: %s", combined)
+	assert.Check(t, cmp.Contains(combined, "first time sidecar"))
 }
 
 func TestSkillsInstallCodexPath(t *testing.T) {
@@ -121,7 +140,7 @@ func TestSkillsInstallCodexPath(t *testing.T) {
 	assert.Assert(t, strings.Contains(combined, "claude: skipped"),
 		"expected claude skipped, got: %s", combined)
 
-	for _, name := range []string{"chunk-review", "chunk-testing-gaps", "chunk-sidecar", "debug-ci-failures"} {
+	for _, name := range skillNames {
 		skillFile := filepath.Join(codexDir, "skills", name, "SKILL.md")
 		info, err := os.Stat(skillFile)
 		assert.NilError(t, err, "expected skill %s to exist under .agents", name)
@@ -155,7 +174,7 @@ func TestSkillsInstallAllAgents(t *testing.T) {
 
 	// Verify files exist under all agent dirs.
 	for _, dir := range []string{claudeDir, codexDir, opencodeDir} {
-		for _, name := range []string{"chunk-review", "chunk-testing-gaps", "chunk-sidecar", "debug-ci-failures"} {
+		for _, name := range skillNames {
 			skillFile := filepath.Join(dir, "skills", name, "SKILL.md")
 			_, err := os.Stat(skillFile)
 			assert.NilError(t, err, "expected skill %s under %s", name, dir)
@@ -179,7 +198,7 @@ func TestSkillsInstallOpencodePath(t *testing.T) {
 	assert.Assert(t, strings.Contains(combined, "claude: skipped"),
 		"expected claude skipped, got: %s", combined)
 
-	for _, name := range []string{"chunk-review", "chunk-testing-gaps", "chunk-sidecar", "debug-ci-failures"} {
+	for _, name := range skillNames {
 		skillFile := filepath.Join(opencodeDir, "skills", name, "SKILL.md")
 		info, err := os.Stat(skillFile)
 		assert.NilError(t, err, "expected skill %s to exist under .config/opencode", name)
@@ -195,7 +214,7 @@ func TestSkillsInstallProjectScopeOpencodePath(t *testing.T) {
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
 	// Project scope must use .opencode/skills, not .config/opencode/skills.
-	for _, name := range []string{"chunk-review", "chunk-testing-gaps", "chunk-sidecar", "debug-ci-failures"} {
+	for _, name := range skillNames {
 		skillFile := filepath.Join(projectDir, ".opencode", "skills", name, "SKILL.md")
 		info, err := os.Stat(skillFile)
 		assert.NilError(t, err, "expected skill %s under .opencode", name)
@@ -345,7 +364,7 @@ func TestSkillsInstallDefaultScopeIsProject(t *testing.T) {
 
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
-	for _, name := range []string{"chunk-review", "chunk-testing-gaps", "chunk-sidecar", "debug-ci-failures"} {
+	for _, name := range skillNames {
 		skillFile := filepath.Join(projectDir, ".claude", "skills", name, "SKILL.md")
 		info, err := os.Stat(skillFile)
 		assert.NilError(t, err, "expected default-scope skill %s to exist at %s", name, skillFile)
@@ -371,7 +390,7 @@ func TestSkillsInstallProjectScope(t *testing.T) {
 		"expected per-agent output for claude, got: %s", combined)
 
 	// Skills should be installed into the project dir, not the home dir.
-	for _, name := range []string{"chunk-review", "chunk-testing-gaps", "chunk-sidecar", "debug-ci-failures"} {
+	for _, name := range skillNames {
 		skillFile := filepath.Join(projectDir, ".claude", "skills", name, "SKILL.md")
 		info, err := os.Stat(skillFile)
 		assert.NilError(t, err, "expected project-scope skill %s to exist at %s", name, skillFile)

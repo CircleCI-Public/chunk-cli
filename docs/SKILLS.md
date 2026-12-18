@@ -126,12 +126,14 @@ Interactive onboarding wizard for setting up a sidecar from scratch. Also invoke
 2. **OrgID** — confirms your CircleCI org ID is set; explains how to find it in the dashboard if needed
 3. **Sidecar name** — asks whether to auto-generate a name or choose one
 4. **Create + sync** — runs `chunk sidecar create` and `chunk sidecar sync`; explains what sync does
-5. **Install dependencies** — auto-detect with `chunk sidecar setup`, custom commands, or skip
+5. **Write `.chunk/setup`** — reads your CI config, lockfiles and version pins, writes a bash script that is safe to run twice and to snapshot (it installs dependencies and tools only, with no per-session state or secrets), and runs it twice on the sidecar with timings to prove a rerun is fast
 6. **Smarter Testing** — asks whether to install `circleci-testsuite` on the sidecar
 7. **Validate** — runs `chunk validate` and loops on failures until it passes
-8. **Snapshot** — creates a reusable snapshot, persists the image ID in config, launches a clean sidecar from it, and re-verifies
+8. **Snapshot, or factory environment** — asks whether you use factory:
+   - Plain chunk: creates a reusable snapshot, persists the image ID in config, launches a clean sidecar from it, and re-verifies.
+   - Factory: commits `.chunk/setup`, asks before pushing it to the default branch (or opens a PR), and points you at the CircleCI web UI to create an environment.
 
-Ends with a summary of what was configured and instructions for using `/chunk-sidecar` for the dev loop going forward.
+Ends with a summary of what was configured and instructions for using `/chunk-sidecar` for the dev loop going forward. For factory users the summary says to create the environment in the web UI; each new session runs the pushed script.
 
 ---
 
