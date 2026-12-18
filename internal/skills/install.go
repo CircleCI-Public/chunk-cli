@@ -61,7 +61,7 @@ var All = []Skill{
 	},
 	{
 		Name:        "chunk-sidecar-setup",
-		Description: `Interactive onboarding wizard for setting up a chunk sidecar from scratch. Use when asked to "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", or "I've never used a chunk sidecar before". Covers auth, orgID, sidecar creation, dependency install, snapshot creation, and handoff to the dev loop.`,
+		Description: `Interactive onboarding wizard for setting up a chunk sidecar from scratch. Use when asked to "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", or "I've never used a chunk sidecar before". Covers auth, orgID, sidecar creation, writing and testing the repo's .chunk/setup script, then either sending factory users to create a factory environment in the web UI or creating a snapshot and handing off to the dev loop.`,
 	},
 }
 
