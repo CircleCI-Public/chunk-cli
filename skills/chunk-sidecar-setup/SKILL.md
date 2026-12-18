@@ -279,15 +279,28 @@ AskUserQuestion:
     - "Yes — install circleci-testsuite on the sidecar"
       description: "Installs the circleci CLI and circleci-testsuite plugin so
                     you can run 'doctor' validation on the sidecar."
-      → install circleci CLI and circleci-testsuite:
-           chunk validate --remote --cmd "curl -fLSs https://raw.githubusercontent.com/CircleCI-Public/circleci-cli/main/install.sh | sudo bash"
-           chunk validate --remote --cmd "circleci update install"
-           (follow any additional circleci-testsuite install steps for the org)
+      → add the guarded step below to .chunk/setup (machine-wide section),
+        sync, and rerun the script twice (5d)
     - "No — skip"
       → continue
 ```
 
 If `test-suites.yml` was found locally, recommend "Yes" in the question text.
+
+The `circleci` CLI installs `testsuite` as an extension. Put the install in `.chunk/setup` rather than running it once on the sidecar: a one-off install does not reach a factory session or a fresh sidecar.
+
+```bash
+step "circleci CLI + testsuite extension"
+if ! command -v circleci >/dev/null; then
+  time (curl -fLSs https://raw.githubusercontent.com/CircleCI-Public/circleci-cli/main/install.sh \
+    | sudo bash)
+fi
+if ! circleci testsuite --help >/dev/null 2>&1; then
+  time circleci extension install testsuite
+fi
+```
+
+Confirm it with `chunk validate --remote --cmd "circleci testsuite --help"`.
 
 ---
 

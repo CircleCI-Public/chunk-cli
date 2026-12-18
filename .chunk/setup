@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# .chunk/setup: installs what chunk-cli needs on a fresh Linux machine.
+#
+# Rules:
+# - bash, run from the repo root (`bash .chunk/setup`), non-interactive.
+# - Idempotent: a rerun on a machine that already ran it is quick and succeeds.
+# - Machine-wide steps first, per-worktree steps after (those run again in every
+#   session worktree).
+# - Never touches git and never authenticates anyone.
+# - Installs dependencies and tools only. No per-session or per-plan state, no
+#   credentials or secrets: those come from the environment's context when a
+#   session runs.
+set -euo pipefail
+
+step() { echo "==> $*"; }
+
+LOCAL_BIN="$HOME/.local/bin"
+mkdir -p "$LOCAL_BIN"
+export PATH="$LOCAL_BIN:/usr/local/go/bin:$PATH"
+
+case "$(uname -m)" in
+  x86_64) ARCH=amd64 ;;
+  aarch64 | arm64) ARCH=arm64 ;;
+  *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;;
+esac
+
+step "system packages"
+missing=()
+for pkg in git curl ca-certificates; do
+  dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+  sudo apt-get update
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+fi
+
+step "go"
+GO_VERSION="$(awk '$1 == "go" { print $2; exit }' go.mod)"
+if [ "$(go env GOVERSION 2>/dev/null || true)" != "go${GO_VERSION}" ]; then
+  time (curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" \
+    | sudo tar -C /usr/local -xzf -)
+  ln -sf /usr/local/go/bin/go "$LOCAL_BIN/go"
+  ln -sf /usr/local/go/bin/gofmt "$LOCAL_BIN/gofmt"
+  hash -r
+fi
+go version
+
+step "task"
+if ! command -v task >/dev/null; then
+  time sh -c "$(curl -fsSL https://taskfile.dev/install.sh)" -- -d -b "$LOCAL_BIN"
+fi
+task --version
+
+step "uv"
+if ! command -v uv >/dev/null; then
+  time (curl -LsSf https://astral.sh/uv/install.sh \
+    | env UV_INSTALL_DIR="$LOCAL_BIN" UV_NO_MODIFY_PATH=1 sh)
+fi
+uv --version
+
+step "circleci CLI + testsuite extension"
+if ! command -v circleci >/dev/null; then
+  time (curl -fLSs https://raw.githubusercontent.com/CircleCI-Public/circleci-cli/main/install.sh \
+    | sudo bash)
+fi
+if ! circleci testsuite --help >/dev/null 2>&1; then
+  time circleci extension install testsuite
+fi
+
+step "go mod download"
+time go mod download
+
+step "go tools (golangci-lint, gosimports, gotestsum)"
+time go tool -n golangci-lint >/dev/null
+time go tool -n gosimports >/dev/null
+time go tool -n gotestsum >/dev/null
+
+step "harness python env (used by task lint)"
+time uv sync --project harness --frozen --quiet
