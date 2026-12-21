@@ -379,7 +379,8 @@ func (d *daemon) runValidateNow(ctx context.Context, req chunkd.ValidateRequest,
 	defer d.validateMu.Unlock()
 
 	args := req.Args
-	if d.prov != nil && req.OrgID != "" {
+	// A sidecar the caller named is the only one the run may use.
+	if d.prov != nil && req.OrgID != "" && req.SidecarID == "" {
 		name := fmt.Sprintf("validate-%x", time.Now().UnixNano())
 		image, err := validateSidecarImage(req)
 		if err != nil {

@@ -980,7 +980,7 @@ func TestRunValidateViaDaemonForwardsSidecarImage(t *testing.T) {
 	reqs := fakeValidateDaemon(t, chunkd.BuildID())
 
 	var outBuf, errBuf bytes.Buffer
-	err := runValidateViaDaemon(t.TempDir(), []string{"validate", "test"}, "", "org-1", "snap-test",
+	err := runValidateViaDaemon(t.TempDir(), []string{"validate", "test"}, "", "org-1", "snap-test", "",
 		iostream.Streams{Out: &outBuf, Err: &errBuf})
 	assert.NilError(t, err)
 

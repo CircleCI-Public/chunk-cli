@@ -2,12 +2,15 @@ package acceptance
 
 import (
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -102,7 +105,7 @@ func sidecarStates(t *testing.T, p *parallelProject) map[string]string {
 }
 
 // A sidecar named with --sidecar-id is used or the run fails: nothing is
-// created, deleted or run in its place.
+// created, deleted or run in its place, with or without the daemon.
 func TestValidateNamedSidecarIsNeverReplaced(t *testing.T) {
 	const id = "sidecar-named"
 	tests := []struct {
@@ -142,32 +145,82 @@ func TestValidateNamedSidecarIsNeverReplaced(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			p := newParallelProject(t, oneCommand, false, tt.setup)
-			if tt.active != "" {
-				dir := projectDataDir(t, p.env, p.workDir)
-				err := os.MkdirAll(dir, 0o755)
-				assert.NilError(t, err)
-				file := sidecar.StateFileName("", gitCurrentBranch(t, p.workDir))
-				err = os.WriteFile(filepath.Join(dir, file), []byte(tt.active), 0o644)
-				assert.NilError(t, err)
+		for _, daemon := range []bool{false, true} {
+			name := tt.name
+			if daemon {
+				name += ", through the daemon"
 			}
-			before := sidecarStates(t, p)
+			t.Run(name, func(t *testing.T) {
+				p := newParallelProject(t, oneCommand, false, tt.setup)
+				if daemon {
+					startDaemon(t, p)
+				}
+				if tt.active != "" {
+					dir := projectDataDir(t, p.env, p.workDir)
+					err := os.MkdirAll(dir, 0o755)
+					assert.NilError(t, err)
+					file := sidecar.StateFileName("", gitCurrentBranch(t, p.workDir))
+					err = os.WriteFile(filepath.Join(dir, file), []byte(tt.active), 0o644)
+					assert.NilError(t, err)
+				}
+				before := sidecarStates(t, p)
 
-			result := binary.RunCLI(t, []string{"validate", "--sidecar-id", id}, p.env, p.workDir)
+				result := binary.RunCLI(t, []string{"validate", "--sidecar-id", id}, p.env, p.workDir)
 
-			assert.Check(t, cmp.Equal(result.ExitCode, tt.wantExit), "stderr: %s", result.Stderr)
-			for _, want := range tt.wantErr {
-				assert.Check(t, cmp.Contains(result.Stderr, want))
-			}
-			assert.Check(t, cmp.Len(createdImages(t, p.cci), 0))
-			assert.Check(t, cmp.Len(deletedSidecars(p.cci), 0))
-			assert.Check(t, cmp.Len(p.cci.ExecScripts(), 0))
-			assert.Check(t, cmp.DeepEqual(sidecarStates(t, p), before))
-			_, err := os.Stat(filepath.Join(projectDataDir(t, p.env, p.workDir), "pools", "validate.json"))
-			assert.Check(t, os.IsNotExist(err), "the failed run saved pool state: %v", err)
-		})
+				assert.Check(t, cmp.Equal(result.ExitCode, tt.wantExit), "stderr: %s", result.Stderr)
+				for _, want := range tt.wantErr {
+					assert.Check(t, cmp.Contains(result.Stderr, want))
+				}
+				assert.Check(t, cmp.Len(createdImages(t, p.cci), 0))
+				assert.Check(t, cmp.Len(deletedSidecars(p.cci), 0))
+				assert.Check(t, cmp.Len(p.cci.ExecScripts(), 0))
+				assert.Check(t, cmp.DeepEqual(sidecarStates(t, p), before))
+				_, err := os.Stat(filepath.Join(projectDataDir(t, p.env, p.workDir), "pools", "validate.json"))
+				assert.Check(t, os.IsNotExist(err), "the failed run saved pool state: %v", err)
+			})
+		}
 	}
+}
+
+func TestValidateDaemonRunsOnTheNamedSidecar(t *testing.T) {
+	p := newParallelProject(t, oneCommand, false)
+	startDaemon(t, p)
+
+	result := binary.RunCLI(t, []string{"validate", "--sidecar-id", "sidecar-named"}, p.env, p.workDir)
+
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stderr, "using sidecar sidecar-named for remote commands"))
+	assert.Check(t, cmp.Len(createdImages(t, p.cci), 0))
+}
+
+// A remote daemon too old to know about named sidecars would run on one of its
+// own, so it is not given the run: it happens here, on the named sidecar.
+func TestValidateNamedSidecarIsNotSentToAnOlderRemoteDaemon(t *testing.T) {
+	p := newParallelProject(t, oneCommand, false)
+	var runs atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "v0.0.1")
+	})
+	mux.HandleFunc("/validate", func(w http.ResponseWriter, _ *http.Request) {
+		runs.Add(1)
+		_, _ = io.WriteString(w, "{}")
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	p.env.Extra["CHUNK_DAEMON_REMOTE_ADDR"] = srv.Listener.Addr().String()
+
+	result := binary.RunCLI(t, []string{"validate", "--sidecar-id", "sidecar-named"}, p.env, p.workDir)
+
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stderr, "using sidecar sidecar-named for remote commands"))
+	assert.Check(t, cmp.Equal(runs.Load(), int32(0)))
+
+	// Without --sidecar-id the older daemon still gets the run.
+	result = binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Equal(runs.Load(), int32(1)))
 }
 
 // Nobody named the daemon's own temporary sidecar, so a run whose temporary

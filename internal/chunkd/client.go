@@ -432,7 +432,11 @@ func RunValidate(req ValidateRequest) (ValidateResponse, error) {
 	if err != nil {
 		return ValidateResponse{}, fmt.Errorf("marshal validate request: %w", err)
 	}
-	resp, err := client.Post("http://chunkd/validate", "application/json", bytes.NewReader(body))
+	path := "/validate"
+	if req.SidecarID != "" {
+		path = NamedSidecarPath
+	}
+	resp, err := client.Post("http://chunkd"+path, "application/json", bytes.NewReader(body))
 	if err != nil {
 		return ValidateResponse{}, fmt.Errorf("%w: %w", ErrDaemonUnavailable, err)
 	}

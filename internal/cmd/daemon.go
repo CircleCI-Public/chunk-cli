@@ -16,8 +16,21 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/envctx"
 	"github.com/CircleCI-Public/chunk-cli/internal/github"
 	"github.com/CircleCI-Public/chunk-cli/internal/session"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	"github.com/CircleCI-Public/chunk-cli/internal/version"
 )
+
+// formatRunnerError is what a run inside the daemon prints for err: the message
+// and suggestion of an error about a named sidecar, the bare text of any other.
+func formatRunnerError(err error) string {
+	if ue, ok := errors.AsType[*userError](err); ok {
+		switch ue.ErrorCode() {
+		case "sidecar.not_found", "sidecar.paused", "sidecar.out_of_date":
+			return ui.FormatError(ue.UserMessage(), ue.Detail(), ue.Suggestion())
+		}
+	}
+	return err.Error() + "\n"
+}
 
 // newDaemonCmd returns the hidden command the chunk daemon runs as. Its name is
 // chunkd's, because chunkd is what launches it.
@@ -126,7 +139,7 @@ func makeValidateRunner() server.ValidateRunner {
 			// not block, so a run this build could not even parse would pass a commit
 			// gate having checked nothing, and say nothing about why.
 			if ue, ok := err.(interface{ UserExitCode() int }); ok {
-				_, _ = fmt.Fprintln(stderr, err)
+				_, _ = fmt.Fprint(stderr, formatRunnerError(err))
 				return ue.UserExitCode()
 			}
 			return 1

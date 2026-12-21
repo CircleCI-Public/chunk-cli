@@ -773,15 +773,19 @@ func validateEnvFlag(envVarsFlag []string) error {
 // image is the sidecar image this process would have booted, sent so the
 // daemon's sidecar matches a --no-daemon run's.
 //
+// sidecarID is the sidecar the user named, if any, which the daemon then runs on
+// instead of making one.
+//
 // The run is never offered to the background: the caller waits for the
 // verdict, and only --async (a different endpoint) releases it.
-func runValidateViaDaemon(workDir string, args []string, circleCIToken, orgID, image string, streams iostream.Streams) error {
+func runValidateViaDaemon(workDir string, args []string, circleCIToken, orgID, image, sidecarID string, streams iostream.Streams) error {
 	req := chunkd.ValidateRequest{
 		Args:         args,
 		ProjectRoot:  workDir,
 		WorkDir:      workDir,
 		OrgID:        orgID,
 		SidecarImage: image,
+		SidecarID:    sidecarID,
 	}
 	// Forward local credentials only over the Unix socket (isolated to the local
 	// filesystem). Over TCP the remote daemon runs with its own credentials and
@@ -861,7 +865,7 @@ func delegateToDaemon(opts *validateOpts, workDir, circleCIToken, orgID, image s
 		return tryAsyncDelegate(workDir, circleCIToken, streams)
 	}
 	if shouldUseDaemon(opts.noDaemon) {
-		err := runValidateViaDaemon(workDir, os.Args[1:], circleCIToken, orgID, image, streams)
+		err := runValidateViaDaemon(workDir, os.Args[1:], circleCIToken, orgID, image, opts.sidecarID, streams)
 		// ErrDaemonUnavailable covers two cases: the daemon disappeared between
 		// the IsDaemonCompatible check and the POST (connection refused), and the
 		// daemon lacks the /validate endpoint because it is from an older build

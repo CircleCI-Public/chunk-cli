@@ -54,7 +54,15 @@ type ValidateRequest struct {
 	// Empty means the caller configured none, or predates this field; the daemon
 	// then reads validation.sidecarImage from the project's config itself.
 	SidecarImage string `json:"sidecar_image,omitempty"`
+	// SidecarID is the sidecar the caller named with --sidecar-id. When set, the
+	// daemon runs there and provisions none of its own.
+	SidecarID string `json:"sidecar_id,omitempty"`
 }
+
+// NamedSidecarPath is where a run on a sidecar the caller named is posted. It is
+// apart from /validate so that a daemon too old to know about SidecarID answers
+// 404, and the caller runs it itself, instead of running it on another sidecar.
+const NamedSidecarPath = "/validate/sidecar"
 
 // ValidateResponse is the response from POST /validate.
 type ValidateResponse struct {
