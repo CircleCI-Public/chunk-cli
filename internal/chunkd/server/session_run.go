@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"io"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/factory"
 )
@@ -20,7 +21,17 @@ type PlanConfig struct {
 type Option func(*daemonOptions)
 
 type daemonOptions struct {
-	plans PlanConfig
+	plans     PlanConfig
+	pickImage ImagePicker
+}
+
+// ImagePicker chooses the image for a sidecar the daemon creates for a project
+// with none configured, reporting its choice to stderr. "" is the default image.
+type ImagePicker func(ctx context.Context, orgID, workDir string, stderr io.Writer) string
+
+// WithImagePicker sets how the daemon picks that image.
+func WithImagePicker(pick ImagePicker) Option {
+	return func(o *daemonOptions) { o.pickImage = pick }
 }
 
 // WithPlans configures how the daemon builds factory plans.

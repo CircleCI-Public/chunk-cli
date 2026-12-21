@@ -242,6 +242,8 @@ chunk
   config stops naming it.
   Before creating any, the run prints how many sidecars it creates, from which
   image, and which existing ones it keeps or replaces.
+  A run handed to the chunk daemon picks the image of its temporary sidecar in
+  the same way.
 - **`sidecar create --size` without `--image` boots the default image**
   at that size. It ignores `validation.sidecarImage` and skips snapshot
   selection, since a snapshot keeps the size of the sidecar it was taken from.

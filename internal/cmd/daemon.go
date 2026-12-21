@@ -15,6 +15,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/internal/envctx"
 	"github.com/CircleCI-Public/chunk-cli/internal/github"
+	"github.com/CircleCI-Public/chunk-cli/internal/iostream"
 	"github.com/CircleCI-Public/chunk-cli/internal/session"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	"github.com/CircleCI-Public/chunk-cli/internal/version"
@@ -66,7 +67,7 @@ func newDaemonCmd() *cobra.Command {
 				})
 			}
 
-			return server.RunDaemon(cmd.Context(), client, authMessage(err), makeValidateRunner(), ghClient)
+			return server.RunDaemon(cmd.Context(), client, authMessage(err), makeValidateRunner(), ghClient, server.WithImagePicker(makeImagePicker(client)))
 		},
 	}
 }
@@ -145,5 +146,14 @@ func makeValidateRunner() server.ValidateRunner {
 			return 1
 		}
 		return 0
+	}
+}
+
+// makeImagePicker returns the snapshot selection the daemon picks a temporary
+// sidecar's image with, the one a run outside the daemon uses.
+func makeImagePicker(client *circleci.Client) server.ImagePicker {
+	return func(ctx context.Context, orgID, workDir string, stderr io.Writer) string {
+		streams := iostream.Streams{Out: io.Discard, Err: stderr}
+		return autoSelectSnapshotImage(ctx, client, orgID, workDir, newStatusFunc(streams), streams)
 	}
 }

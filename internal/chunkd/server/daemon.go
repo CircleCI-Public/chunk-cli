@@ -87,6 +87,8 @@ type daemon struct {
 	// live drops sidecars the API no longer lists, so the dashboard shows only
 	// the ones that exist.
 	live *livenessChecker
+	// pickImage may be nil: no image is then picked.
+	pickImage ImagePicker
 	// rcfg holds the seams chats start with.
 	rcfg PlanConfig
 	// chats holds each repository's chat.
@@ -228,6 +230,7 @@ func runDaemon(ctx context.Context, tcpLn net.Listener, client *circleci.Client,
 		prov:      prov,
 		claims:    newClaimStore(),
 		live:      newLivenessChecker(listFor(client)),
+		pickImage: dopts.pickImage,
 		rcfg:      dopts.plans,
 		polled:    make(chan struct{}),
 	}

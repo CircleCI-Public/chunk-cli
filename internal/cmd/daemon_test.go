@@ -3,13 +3,18 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
+	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
+	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakes"
 )
 
 // projectWithCommand writes a project whose only validate command prints a
@@ -123,4 +128,47 @@ func TestValidateRunnerPrefersWorkDirOverProjectRootForProject(t *testing.T) {
 	combined := stdout.String() + stderr.String()
 	assert.Assert(t, strings.Contains(combined, "ran-in-workdir"),
 		"runner should use workDir for --project, got: %q", combined)
+}
+
+// A remote daemon has no checkout of the project, so all it can match on is the
+// last part of the project's path.
+func TestImagePickerMatchesOnPathWithoutCheckout(t *testing.T) {
+	isolateConfig(t)
+	cci := fakes.NewFakeCircleCI()
+	cci.Snapshots = []fakes.Snapshot{{ID: "snap-repo", OrgID: "org-aaa", Name: "test-repo"}}
+	srv := httptest.NewServer(cci)
+	t.Cleanup(srv.Close)
+	client, err := circleci.NewClient(circleci.Config{Token: "test-token", BaseURL: srv.URL})
+	assert.NilError(t, err)
+
+	tests := []struct {
+		name       string
+		project    string
+		want       string
+		wantStderr string
+	}{
+		{
+			name:       "a snapshot is named after the project",
+			project:    "test-repo",
+			want:       "snap-repo",
+			wantStderr: "using snapshot test-repo (snap-repo)",
+		},
+		{
+			name:       "no snapshot matches",
+			project:    "elsewhere",
+			want:       "",
+			wantStderr: "no snapshot matches elsewhere; using the default image",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workDir := filepath.Join(t.TempDir(), "not-here", tt.project)
+			var stderr bytes.Buffer
+
+			got := makeImagePicker(client)(context.Background(), "org-aaa", workDir, &stderr)
+
+			assert.Check(t, cmp.Equal(got, tt.want))
+			assert.Check(t, cmp.Contains(stderr.String(), tt.wantStderr))
+		})
+	}
 }

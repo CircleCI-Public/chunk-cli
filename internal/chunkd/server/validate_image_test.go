@@ -293,3 +293,50 @@ func TestRunValidateNowExplainsARejectedSnapshot(t *testing.T) {
 	assert.Check(t, strings.Contains(resp.Stderr, "snap-gone"), resp.Stderr)
 	assert.Check(t, strings.Contains(resp.Stderr, "validation.sidecarImage"), resp.Stderr)
 }
+
+// A snapshot the daemon picked itself is not one the user configured, so a
+// failure to boot it does not send them to validation.sidecarImage.
+func TestRunValidateNowDoesNotBlameTheConfigForAPickedSnapshot(t *testing.T) {
+	srv := httptest.NewServer(rejectImage{next: fakes.NewFakeCircleCI(), image: "snap-picked"})
+	t.Cleanup(srv.Close)
+
+	d := newTestDaemon()
+	d.prov = newProvisioner(newTestClient(t, srv.URL))
+	d.pickImage = func(context.Context, string, string, io.Writer) string { return "snap-picked" }
+	d.runner = runnerNeverCalled(t)
+
+	resp := d.runValidateNow(context.Background(), chunkd.ValidateRequest{
+		Args:        []string{"validate", "--remote"},
+		OrgID:       "org-1",
+		ProjectRoot: t.TempDir(),
+	}, nil)
+
+	assert.Check(t, cmp.Equal(resp.ExitCode, 1))
+	assert.Check(t, cmp.Contains(resp.Stderr, "creating a temporary sidecar from image snap-picked"))
+	assert.Check(t, !strings.Contains(resp.Stderr, "validation.sidecarImage"), resp.Stderr)
+}
+
+// With no directory named there is no project to pick a snapshot for: the
+// daemon's own working directory is some other project's.
+func TestRunValidateNowPicksNoSnapshotWithoutADirectory(t *testing.T) {
+	rec := &imageRecorder{next: fakes.NewFakeCircleCI()}
+	srv := httptest.NewServer(rec)
+	t.Cleanup(srv.Close)
+
+	d := newTestDaemon()
+	d.prov = newProvisioner(newTestClient(t, srv.URL))
+	d.pickImage = func(context.Context, string, string, io.Writer) string {
+		t.Error("no snapshot should be picked")
+		return "snap-picked"
+	}
+	d.runner = func(context.Context, string, string, []string, []string, io.Writer, io.Writer) int { return 0 }
+
+	resp := d.runValidateNow(context.Background(), chunkd.ValidateRequest{
+		Args:  []string{"validate", "--remote"},
+		OrgID: "org-1",
+	}, nil)
+
+	assert.Check(t, cmp.Equal(resp.ExitCode, 0))
+	assert.Check(t, cmp.DeepEqual(rec.created(), []string{""}))
+	assert.Check(t, cmp.Contains(resp.Stderr, "creating a temporary sidecar from the default image"))
+}

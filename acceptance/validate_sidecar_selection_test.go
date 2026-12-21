@@ -228,6 +228,7 @@ func TestValidateNamedSidecarIsNotSentToAnOlderRemoteDaemon(t *testing.T) {
 func TestValidateDaemonReplacesItsOwnGoneSidecar(t *testing.T) {
 	p := newParallelProject(t, oneCommand, false, func(cci *fakes.FakeCircleCI) {
 		cci.StaleIDs = map[string]bool{"sidecar-new-1": true}
+		cci.Snapshots = []fakes.Snapshot{{ID: "snap-repo", OrgID: "org-aaa", Name: "test-repo"}}
 	})
 	startDaemon(t, p)
 
@@ -238,6 +239,25 @@ func TestValidateDaemonReplacesItsOwnGoneSidecar(t *testing.T) {
 	// Once by the pool that replaces it and once by the daemon that made it. The
 	// replacement is kept.
 	assert.Check(t, cmp.DeepEqual(deletedSidecars(p.cci), []string{"sidecar-new-1", "sidecar-new-1"}))
+	assert.Check(t, cmp.DeepEqual(createdImages(t, p.cci), []string{"snap-repo", "snap-repo"}))
+	assert.Check(t, cmp.Contains(result.Stderr, "replacing sidecar-new-1 with a new one from image snap-repo"))
+}
+
+// The daemon's temporary sidecar boots the snapshot a run outside the daemon
+// would pick, and the output says so.
+func TestValidateDaemonPicksASnapshot(t *testing.T) {
+	p := newParallelProject(t, oneCommand, false, func(cci *fakes.FakeCircleCI) {
+		cci.Snapshots = []fakes.Snapshot{{ID: "snap-repo", OrgID: "org-aaa", Name: "test-repo"}}
+	})
+	startDaemon(t, p)
+
+	result := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.DeepEqual(createdImages(t, p.cci), []string{"snap-repo"}))
+	assert.Check(t, cmp.Contains(result.Stderr, "using snapshot test-repo (snap-repo)"))
+	assert.Check(t, cmp.Contains(result.Stderr, "creating a temporary sidecar from image snap-repo"))
+	assert.Check(t, cmp.DeepEqual(deletedSidecars(p.cci), []string{"sidecar-new-1"}))
 }
 
 func snapshotLists(cci *fakes.FakeCircleCI) []string {
