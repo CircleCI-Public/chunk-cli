@@ -21,7 +21,8 @@ chunk
 ├── config
 │   ├── show                        # Display resolved configuration
 │   │   --json                      # Output as JSON
-│   └── set <key> <value>           # Set a config value (see Config keys below)
+│   ├── set <key> <value>           # Set a config value (see Config keys below)
+│   └── unset <key>                 # Remove a key from .chunk/config.json
 │
 ├── init                            # Initialize project configuration
 │   --force                         # Overwrite existing config
@@ -183,6 +184,11 @@ chunk
   to disable.
 - `config set` user keys: `model`, `telemetry`, `notifications`. Project keys (`.chunk/config.json`):
   `orgID`, `validation.sidecarImage`. Credentials use `chunk auth set`, not `config set`.
+- `config unset` removes a project key that `config set` can set from
+  `.chunk/config.json`, and `validation` with it when that leaves it empty.
+  Every other key stays as it is, including ones this version does not know.
+  A key that is not set is not an error. A missing, extra or empty key, an
+  unknown key and a user key are refused with exit code 2.
 - Validation commands run remotely by default. Set `local: true` on a command to
   run it in the local working tree. `remote: true` remains an explicit,
   backwards-compatible annotation; setting both fields is invalid.
@@ -845,7 +851,8 @@ file names that always block, over an inert default, the line threshold, and
 Entries in either list are refused when the config loads if they are paths,
 globs, or extensions without their dot. An extension matches whatever its case;
 a file name must match exactly. Set these keys with `chunk config set`, which
-validates the value before writing it; each `set` replaces that list.
+validates the value before writing it; each `set` replaces that list, and
+`chunk config unset` removes it.
 
 `chunk config show` displays resolved user credentials and, when run from a
 project directory, the resolved `orgID` (env var takes precedence over project

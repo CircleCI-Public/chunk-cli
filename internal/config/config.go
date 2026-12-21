@@ -505,8 +505,9 @@ var ValidConfigKeys = map[string]bool{
 	"autoLaunchDaemon": true,
 }
 
-// ValidProjectConfigKeys are the keys accepted by "config set" that write to
-// the project config (.chunk/config.json).
+// ValidProjectConfigKeys are the keys of the project config
+// (.chunk/config.json) that can be changed one at a time. A dot separates a
+// key from the object that holds it.
 var ValidProjectConfigKeys = map[string]bool{
 	"orgID":                   true,
 	"validation.sidecarImage": true,

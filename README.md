@@ -178,7 +178,7 @@ chunk sidecar setup                        Detect env and install deps
 chunk sidecar snapshot create|get|list     Manage sidecar snapshots
 chunk prune                                Delete your sidecars
 chunk init                                 Initialize project configuration
-chunk config set|show                      Manage configuration
+chunk config set|show|unset                Manage configuration
 chunk validate [name]                      Run quality checks
 chunk validate results|variants            Background run results; validate code variants
 chunk factory plan|bootstrap               Plan changes and build them in factory
