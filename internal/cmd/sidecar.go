@@ -319,17 +319,15 @@ func newSidecarCreateCmd() *cobra.Command {
 }
 
 func newSidecarDeleteCmd() *cobra.Command {
-	var sidecarID string
 	var force bool
 
 	cmd := &cobra.Command{
-		Use:   "delete",
+		Use:   "delete <sidecar-id>",
 		Short: "Delete a sidecar",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		Args:  exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
 			io := iostream.FromCmd(cmd)
-			if err := resolveSidecarID(cmd.Context(), &sidecarID); err != nil {
-				return err
-			}
+			sidecarID := args[0]
 			insecureStorage := insecureStorageFlag(cmd)
 			rc, _ := config.Resolve("", "", insecureStorage)
 			client, err := ensureCircleCIClient(cmd.Context(), cmd, rc, io, ui.PromptHidden)
@@ -373,7 +371,6 @@ func newSidecarDeleteCmd() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&sidecarID, "sidecar-id", "", "Sidecar ID (defaults to active sidecar)")
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "Skip confirmation prompt")
 
 	return cmd

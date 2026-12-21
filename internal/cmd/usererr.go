@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -371,6 +372,29 @@ func errNoForce(action string) error {
 		withCode("interactivity.no_force").
 		withSuggestion("Pass --force to bypass this confirmation.").
 		withExitCode(ExitBadArgs)
+}
+
+// exactArgs refuses any number of arguments but n, as cobra.ExactArgs does, with
+// the exit code for bad arguments and without the usage text. It refuses an
+// empty argument too: that is usually an unset shell variable.
+func exactArgs(n int) cobra.PositionalArgs { //nolint:unparam // every caller takes one argument today
+	return func(cmd *cobra.Command, args []string) error {
+		var msg string
+		switch {
+		case len(args) != n:
+			msg = fmt.Sprintf("%s takes exactly %d argument(s), got %d.", cmd.CommandPath(), n, len(args))
+		case slices.Contains(args, ""):
+			msg = fmt.Sprintf("%s got an empty argument.", cmd.CommandPath())
+		default:
+			return nil
+		}
+		cmd.SilenceUsage = true
+		return newUserError(msg).
+			withCode("command.invalid_args").
+			withSuggestion("Run it as: " + cmd.UseLine()).
+			withExitCode(ExitBadArgs).
+			withoutDetail()
+	}
 }
 
 // GoneError returns a formatted error when err contains a 410 Gone status, which

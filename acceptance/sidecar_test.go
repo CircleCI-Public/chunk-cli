@@ -888,7 +888,7 @@ func TestSidecarDeleteRequiresForceWithoutTTY(t *testing.T) {
 	env := testenv.NewTestEnv(t)
 	env.CircleCIURL = srv.URL
 
-	result := binary.RunCLI(t, []string{"sidecar", "delete", "--sidecar-id", "sb-del-1"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"sidecar", "delete", "sb-del-1"}, env, env.HomeDir)
 
 	assert.Assert(t, result.ExitCode != 0, "expected non-zero exit without --force, got 0")
 	combined := result.Stdout + result.Stderr
@@ -911,7 +911,7 @@ func TestSidecarDeleteForceSkipsConfirmation(t *testing.T) {
 	env := testenv.NewTestEnv(t)
 	env.CircleCIURL = srv.URL
 
-	result := binary.RunCLI(t, []string{"sidecar", "delete", "--sidecar-id", "sb-del-2", "--force"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"sidecar", "delete", "sb-del-2", "--force"}, env, env.HomeDir)
 
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 	combined := result.Stdout + result.Stderr
@@ -919,6 +919,89 @@ func TestSidecarDeleteForceSkipsConfirmation(t *testing.T) {
 		"expected success message, got: %s", combined)
 
 	assert.Equal(t, len(cci.Sidecars), 0, "expected sidecar to be deleted")
+}
+
+// TestSidecarDeletePicksTheNamedSidecar verifies that sidecar delete deletes the
+// sidecar it was given, or refuses, and never falls back to the active one.
+func TestSidecarDeletePicksTheNamedSidecar(t *testing.T) {
+	const active, pool = "sb-active", "sb-pool"
+	for _, tt := range []struct {
+		name         string
+		args         []string
+		deleteStatus int // the API's answer to the delete; 0 deletes
+		wantExit     int
+		wantStderr   string
+		wantLeft     []string
+	}{
+		{
+			name:       "argument",
+			args:       []string{pool},
+			wantExit:   0,
+			wantStderr: "Deleted sidecar sb-pool",
+			wantLeft:   []string{active},
+		},
+		{
+			name:         "unknown ID",
+			args:         []string{"sb-gone"},
+			deleteStatus: http.StatusNotFound,
+			wantExit:     5,
+			wantStderr:   "Sidecar sb-gone no longer exists",
+			wantLeft:     []string{active, pool},
+		},
+		{
+			name:       "no argument",
+			wantExit:   2,
+			wantStderr: "chunk sidecar delete takes exactly 1 argument(s), got 0.",
+			wantLeft:   []string{active, pool},
+		},
+		{
+			name:       "two arguments",
+			args:       []string{pool, active},
+			wantExit:   2,
+			wantStderr: "chunk sidecar delete takes exactly 1 argument(s), got 2.",
+			wantLeft:   []string{active, pool},
+		},
+		{
+			name:       "empty argument",
+			args:       []string{""},
+			wantExit:   2,
+			wantStderr: "chunk sidecar delete got an empty argument.",
+			wantLeft:   []string{active, pool},
+		},
+		{
+			name:       "removed flag",
+			args:       []string{"--sidecar-id", pool},
+			wantExit:   2,
+			wantStderr: "unknown flag: --sidecar-id",
+			wantLeft:   []string{active, pool},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cci := fakes.NewFakeCircleCI()
+			cci.DeleteStatusCode = tt.deleteStatus
+			cci.Sidecars = []fakes.Sidecar{
+				{ID: active, Name: "active", OrgID: "org-aaa"},
+				{ID: pool, Name: "pool", OrgID: "org-aaa"},
+			}
+			srv := httptest.NewServer(cci)
+			t.Cleanup(srv.Close)
+			env := testenv.NewTestEnv(t)
+			env.CircleCIURL = srv.URL
+			workDir := t.TempDir()
+
+			result := binary.RunCLI(t, []string{"sidecar", "use", active}, env, workDir)
+			assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+
+			result = binary.RunCLI(t, append([]string{"sidecar", "delete", "--force"}, tt.args...), env, workDir)
+			assert.Check(t, cmp.Equal(result.ExitCode, tt.wantExit))
+			assert.Check(t, cmp.Contains(result.Stderr, tt.wantStderr))
+			var left []string
+			for _, s := range cci.Sidecars {
+				left = append(left, s.ID)
+			}
+			assert.Check(t, cmp.DeepEqual(left, tt.wantLeft))
+		})
+	}
 }
 
 // TestPruneRequiresForceWithoutTTY verifies that chunk prune requires --force
