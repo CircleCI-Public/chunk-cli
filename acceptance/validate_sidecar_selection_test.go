@@ -267,12 +267,15 @@ func TestValidateGrowsThePoolFromTheSnapshotPickedNow(t *testing.T) {
 	images := createdImages(t, p.cci)
 	assert.Assert(t, len(images) == 4, "want the first run's sidecar, a seed and two clones, got %v", images)
 	assert.Check(t, cmp.DeepEqual(images[:2], []string{"snap-removed", "snap-repo"}))
+	assert.Check(t, cmp.Contains(first.Stderr, "creating a sidecar from image snap-removed"))
+	assert.Check(t, cmp.Contains(second.Stderr, "keeping 1 sidecar; creating 2 more from image snap-repo"))
 
 	// A run that only reuses sidecars lists no snapshots.
 	listed := len(snapshotLists(p.cci))
 	third := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
 	assert.Equal(t, third.ExitCode, 0, "stderr: %s", third.Stderr)
 	assert.Check(t, cmp.Len(snapshotLists(p.cci), listed))
+	assert.Check(t, !strings.Contains(third.Stderr, "keeping"), "stderr: %s", third.Stderr)
 }
 
 // With no image configured and the snapshots not listable, new members boot the
@@ -292,6 +295,7 @@ func TestValidateUsesTheDefaultImageWhenSnapshotsCannotBeListed(t *testing.T) {
 	assert.Equal(t, second.ExitCode, 0, "stderr: %s", second.Stderr)
 	assert.Check(t, cmp.DeepEqual(createdImages(t, p.cci), []string{"snap-removed", ""}))
 	assert.Check(t, cmp.Contains(second.Stderr, "could not list snapshots"))
+	assert.Check(t, cmp.Contains(second.Stderr, "keeping 1 sidecar; creating 1 more from the default image"))
 }
 
 // The pool of a command with parallelism forgets a removed image too.
@@ -309,4 +313,6 @@ func TestValidateParallelPoolBootsTheSnapshotPickedNow(t *testing.T) {
 
 	assert.Equal(t, second.ExitCode, 0, "stderr: %s", second.Stderr)
 	assert.Check(t, cmp.DeepEqual(createdImages(t, p.cci)[before:], []string{"snap-repo"}))
+	assert.Check(t, cmp.Contains(first.Stderr, "test: creating 2 sidecars from image snap-removed"))
+	assert.Check(t, cmp.Contains(second.Stderr, "test: keeping 2 sidecars; creating 1 more from image snap-repo"))
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -46,6 +47,7 @@ type Pool struct {
 	name     string
 	repoPath string
 	pinned   bool
+	announce bool
 
 	// statePath is where the pool's state is kept; legacyStatePath, when set,
 	// is read when it has nothing.
@@ -95,12 +97,58 @@ type PoolOptions struct {
 	// ResolveImage picks the image when Image is empty, the first time a sidecar
 	// has to be created. When set, the image remembered in pool state is not used.
 	ResolveImage func(ctx context.Context) string
+	// AnnounceCreation reports, before any sidecar is created, how many the pool
+	// creates, from which image, and which existing ones it keeps or replaces.
+	AnnounceCreation bool
 }
 
 // memberOptions is how a pool treats members that are missing or gone.
 type memberOptions struct {
 	pinned       bool
+	announce     bool
 	resolveImage func(context.Context) string
+}
+
+// ImageLabel names image in a message; "" is the API's default image.
+func ImageLabel(image string) string {
+	if image == "" {
+		return "the default image"
+	}
+	return "image " + image
+}
+
+// creationMessage says what a pool is about to create, from which image, and
+// what becomes of the sidecars it already had.
+func creationMessage(kept int, replaced []string, added int, image string) string {
+	var msg string
+	if kept > 0 {
+		msg = fmt.Sprintf("keeping %s; ", sidecarCount(kept))
+	}
+	switch len(replaced) {
+	case 0:
+	case 1:
+		msg += fmt.Sprintf("replacing %s with a new one", replaced[0])
+	default:
+		msg += fmt.Sprintf("replacing %s with %d new ones", strings.Join(replaced, ", "), len(replaced))
+	}
+	if added > 0 {
+		if len(replaced) > 0 {
+			msg += " and "
+		}
+		if kept > 0 || len(replaced) > 0 {
+			msg += fmt.Sprintf("creating %d more", added)
+		} else {
+			msg += "creating " + sidecarCount(added)
+		}
+	}
+	return msg + " from " + ImageLabel(image)
+}
+
+func sidecarCount(n int) string {
+	if n == 1 {
+		return "1 sidecar"
+	}
+	return fmt.Sprintf("%d sidecars", n)
 }
 
 // poolImage is the image a pool's new members boot. When resolve is set and no
@@ -239,7 +287,7 @@ func NewPool(
 	for _, id := range opts.FreshIDs {
 		freshIDs[id] = true
 	}
-	return assemblePool(ctx, client, opts.Size, opts.Name, opts.OrgID, image, repoPath, opts.WorkDir, statePath, legacyStatePath, existingIDs, freshIDs, memberOptions{pinned: opts.Pinned, resolveImage: opts.ResolveImage}, status)
+	return assemblePool(ctx, client, opts.Size, opts.Name, opts.OrgID, image, repoPath, opts.WorkDir, statePath, legacyStatePath, existingIDs, freshIDs, memberOptions{pinned: opts.Pinned, announce: opts.AnnounceCreation, resolveImage: opts.ResolveImage}, status)
 }
 
 func assemblePool(
@@ -291,6 +339,11 @@ func assemblePool(
 		name:            name,
 		repoPath:        repoPath,
 		pinned:          members.pinned,
+		announce:        members.announce,
+	}
+
+	if newCount > 0 && members.announce {
+		status(iostream.LevelInfo, creationMessage(len(aliveExisting), staleIDs, newCount-len(staleIDs), pool.image.get(ctx)))
 	}
 
 	cleanCtx := context.Background()
@@ -300,7 +353,9 @@ func assemblePool(
 			delWg.Add(1)
 			go func(id string) {
 				defer delWg.Done()
-				status(iostream.LevelInfo, fmt.Sprintf("sidecar %s is stale, creating replacement...", id))
+				if !members.announce {
+					status(iostream.LevelInfo, fmt.Sprintf("sidecar %s is stale, creating replacement...", id))
+				}
 				_ = client.DeleteSidecar(cleanCtx, id)
 			}(id)
 		}
@@ -838,7 +893,12 @@ func isStaleSyncError(err error) bool {
 }
 
 func (p *Pool) replaceStaleEntry(ctx context.Context, stale *PoolEntry, status iostream.StatusFunc) (*PoolEntry, error) {
-	status(iostream.LevelInfo, fmt.Sprintf("sidecar %s became stale during sync, creating replacement...", stale.ID))
+	if p.announce {
+		image := ImageLabel(p.image.get(ctx))
+		status(iostream.LevelInfo, fmt.Sprintf("sidecar %s became stale during sync, creating replacement from %s...", stale.ID, image))
+	} else {
+		status(iostream.LevelInfo, fmt.Sprintf("sidecar %s became stale during sync, creating replacement...", stale.ID))
+	}
 	_ = p.client.DeleteSidecar(context.Background(), stale.ID)
 
 	sc, err := Create(ctx, p.client, p.orgID, fmt.Sprintf("%s-rebuilt-%d", p.name, time.Now().UTC().UnixNano()), p.image.get(ctx), "")

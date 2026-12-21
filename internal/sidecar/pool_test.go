@@ -964,16 +964,18 @@ func TestNewPoolResolvesTheImageOnceWhenItReplaces(t *testing.T) {
 	err := savePoolState(env.statePath, &poolState{Image: "snap-removed"})
 	assert.NilError(t, err)
 	var picks atomic.Int32
+	var msgs messages
 
 	pool, err := NewPool(context.Background(), env.cl, PoolOptions{
-		Size:         2,
-		Name:         "validate",
-		OrgID:        "org-1",
-		WorkDir:      env.workDir,
-		StatePath:    env.statePath,
-		ExistingIDs:  []string{"sb-1", "sb-2"},
-		ResolveImage: func(context.Context) string { picks.Add(1); return "" },
-	}, func(iostream.Level, string) {})
+		Size:             2,
+		Name:             "validate",
+		OrgID:            "org-1",
+		WorkDir:          env.workDir,
+		StatePath:        env.statePath,
+		ExistingIDs:      []string{"sb-1", "sb-2"},
+		ResolveImage:     func(context.Context) string { picks.Add(1); return "" },
+		AnnounceCreation: true,
+	}, msgs.status)
 	assert.NilError(t, err)
 	err = pool.WaitSynced(context.Background())
 	assert.NilError(t, err)
@@ -985,4 +987,82 @@ func TestNewPoolResolvesTheImageOnceWhenItReplaces(t *testing.T) {
 	state, err := loadPoolState(env.statePath, "")
 	assert.NilError(t, err)
 	assert.Check(t, cmp.Equal(state.Image, ""))
+	for _, id := range []string{"sb-1", "sb-2"} {
+		want := "sidecar " + id + " became stale during sync, creating replacement from the default image..."
+		assert.Check(t, msgs.contain(want), "want %q in %v", want, msgs.lines)
+	}
+}
+
+// messages collects the status lines a pool reports, from any goroutine.
+type messages struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (m *messages) status(_ iostream.Level, msg string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lines = append(m.lines, msg)
+}
+
+func (m *messages) contain(want string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Contains(m.lines, want)
+}
+
+func TestCreationMessage(t *testing.T) {
+	tests := []struct {
+		name     string
+		kept     int
+		replaced []string
+		added    int
+		image    string
+		want     string
+	}{
+		{
+			name:  "new pool of one",
+			added: 1,
+			image: "snap-1",
+			want:  "creating 1 sidecar from image snap-1",
+		},
+		{
+			name:  "new pool",
+			added: 3,
+			image: "snap-1",
+			want:  "creating 3 sidecars from image snap-1",
+		},
+		{
+			name:  "grown",
+			kept:  1,
+			added: 2,
+			image: "snap-1",
+			want:  "keeping 1 sidecar; creating 2 more from image snap-1",
+		},
+		{
+			name:     "replaced",
+			kept:     2,
+			replaced: []string{"a"},
+			image:    "snap-1",
+			want:     "keeping 2 sidecars; replacing a with a new one from image snap-1",
+		},
+		{
+			name:     "none kept",
+			replaced: []string{"a", "b"},
+			want:     "replacing a, b with 2 new ones from the default image",
+		},
+		{
+			name:     "replaced and grown",
+			kept:     1,
+			replaced: []string{"a"},
+			added:    1,
+			want:     "keeping 1 sidecar; replacing a with a new one and creating 1 more from the default image",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := creationMessage(tt.kept, tt.replaced, tt.added, tt.image)
+			assert.Check(t, cmp.Equal(got, tt.want))
+		})
+	}
 }

@@ -434,6 +434,8 @@ func sidecarShardRunner(client *circleci.Client, rc config.ResolvedConfig, orgID
 			StateDir:     dir,
 			RepoPath:     validationRepoPath("", active),
 			ResolveImage: snapshotResolver(client, orgID, dir, poolStatus, outputStreams),
+
+			AnnounceCreation: true,
 		}, poolStatus)
 		if err != nil {
 			if authErr := notAuthorized("create sidecars", rc.CircleCITokenSource, err); authErr != nil {

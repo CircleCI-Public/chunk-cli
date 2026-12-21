@@ -1280,6 +1280,8 @@ func runParallelCommand(
 		StateDir:     localWorkDir,
 		RepoPath:     settings.repoPath,
 		ResolveImage: snapshotResolver(settings.client, settings.orgID, localWorkDir, poolStatus, settings.streams),
+
+		AnnounceCreation: true,
 	}, poolStatus)
 	if err != nil {
 		// A missing SSH key or a bad token becomes a user error.
@@ -1592,6 +1594,7 @@ func resolveOrCreateSidecarID(ctx context.Context, client *circleci.Client, side
 		image = autoSelectSnapshotImage(ctx, client, resolvedOrgID, projectDir, newStatusFunc(streams), streams)
 	}
 	sandboxName := sidecarAutoName(ctx, projectDir)
+	statusFn(iostream.LevelInfo, "creating a sidecar from "+sidecar.ImageLabel(image))
 	sc, err := sidecar.Create(ctx, client, resolvedOrgID, sandboxName, image, "")
 	if err != nil {
 		if authErr := cannotCreateSidecar(resolvedOrgID, orgSource(orgID, projectDir), err); authErr != nil {
@@ -1709,6 +1712,7 @@ func setupValidatePool(ctx context.Context, client *circleci.Client, opts *valid
 		poolOpts.ResolveImage = snapshotResolver(client, resolvedOrgID, poolOpts.StateDir, statusFn, streams)
 	}
 	poolOpts.Name = "validate"
+	poolOpts.AnnounceCreation = true
 	poolOpts.OrgID = resolvedOrgID
 	poolOpts.RepoPath = validationRepoPath(opts.workdir, active)
 	pool, err := sidecar.NewPool(ctx, client, poolOpts, statusFn)

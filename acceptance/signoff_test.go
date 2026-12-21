@@ -1418,6 +1418,8 @@ func TestSignoff(t *testing.T) {
 		assert.Equal(t, second.ExitCode, 0, "stdout: %s\nstderr: %s", second.Stdout, second.Stderr)
 		// One for the shared sidecar, one for test's pool.
 		assert.Check(t, cmp.DeepEqual(createdImages(t, p.cci)[before:], []string{"snap-repo", "snap-repo"}))
+		assert.Check(t, cmp.Contains(second.Stderr, "creating a sidecar from image snap-repo"))
+		assert.Check(t, cmp.Contains(second.Stderr, "test: keeping 2 sidecars; creating 1 more from image snap-repo"))
 	})
 
 	t.Run("no sidecar", func(t *testing.T) {
