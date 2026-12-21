@@ -98,7 +98,7 @@ chunk
 │   │   --org-id <id>               # Organization ID (see Org ID resolution)
 │   │   --name <name>               # Sidecar name (auto-generated if omitted)
 │   │   --image <image>             # Snapshot ID, or a system image name such as cimg-go:1.27-claude
-│   │   --size <size>               # small, medium, large (default), xlarge or 2xlarge; system images only
+│   │   --size <size>               # small, medium, large (default), xlarge or 2xlarge; not with a snapshot
 │   ├── use <id>                    # Set the active sidecar for this project
 │   ├── current                     # Show the active sidecar
 │   │   --json                      # Output as JSON
@@ -235,6 +235,10 @@ chunk
   guessing the wrong prepared environment produces failures that look like the
   repo's own. Selection never fails a run: an unreachable snapshot API is
   warned about and treated as no match.
+- **`sidecar create --size` without `--image` boots the default image**
+  at that size. It ignores `validation.sidecarImage` and skips snapshot
+  selection, since a snapshot keeps the size of the sidecar it was taken from.
+  With `--image`, the image must be a system image.
 - **Keys in `chunk ui` and `chunk factory plan` follow one set of rules**, so
   a key means the same thing on both screens. `↑↓` and `j k` move,
   `g`/`G` and `home`/`end` go to the first and last, `pgup`/`pgdn` page and

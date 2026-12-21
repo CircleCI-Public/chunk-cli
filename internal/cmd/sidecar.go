@@ -229,9 +229,12 @@ func newSidecarCreateCmd() *cobra.Command {
 		Use:   "create",
 		Short: "Create a sidecar",
 		Long: "Create a sidecar.\n\n" +
-			"--size makes it larger or smaller than the default (large) and needs a system image, such as\n" +
-			"cimg-go:1.27-claude. A snapshot keeps the size of the sidecar it was taken from, so a size\n" +
-			"cannot be chosen with one: create the sidecar at the size, then snapshot it.",
+			"--size makes it larger or smaller than the default (large):\n\n" +
+			"  Without --image, it boots the default image (cimg-base) at that size. It ignores\n" +
+			"  validation.sidecarImage and the org snapshot chunk would otherwise pick.\n\n" +
+			"  With --image, the image must be a system image, such as cimg-go:1.27-claude, not a snapshot.\n\n" +
+			"A snapshot keeps the size of the sidecar it was taken from. For one at another size, create the\n" +
+			"sidecar at that size, then snapshot it.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if size != "" && !sidecar.ValidSize(size) {
 				return newUserError(fmt.Sprintf("Unknown size %q.", size)).
@@ -310,7 +313,7 @@ func newSidecarCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&orgID, "org-id", "", "Organization ID")
 	cmd.Flags().StringVar(&name, "name", "", "Sidecar name (auto-generated if not provided)")
 	cmd.Flags().StringVar(&image, "image", "", "Snapshot ID (from 'chunk sidecar snapshot create'), or a system image name")
-	cmd.Flags().StringVar(&size, "size", "", "Size: "+strings.Join(sidecar.Sizes, ", ")+" (default large; system images only)")
+	cmd.Flags().StringVar(&size, "size", "", "Size: "+strings.Join(sidecar.Sizes, ", ")+" (default large; not with a snapshot)")
 
 	return cmd
 }
