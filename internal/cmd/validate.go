@@ -149,6 +149,7 @@ type validateOpts struct {
 	async       bool   // run via the daemon without waiting for the result
 	noDaemon    bool   // bypasses daemon delegation; set by the daemon when calling in-process
 	attributeTo string // project the results belong to, when commands run in a snapshot copy
+	temporary   bool   // sidecarID is one the daemon made for this run, not one the user named
 }
 
 func newValidateCmd() *cobra.Command {
@@ -191,6 +192,8 @@ func newValidateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.async, "async", false, "Run in the background via the chunk daemon and report on a later run")
 	cmd.Flags().BoolVar(&opts.noDaemon, "no-daemon", false, "")
 	_ = cmd.Flags().MarkHidden("no-daemon")
+	cmd.Flags().BoolVar(&opts.temporary, chunkd.TemporarySidecarFlag, false, "")
+	_ = cmd.Flags().MarkHidden(chunkd.TemporarySidecarFlag)
 	cmd.Flags().StringVar(&opts.attributeTo, "attribute-to", "", "")
 	_ = cmd.Flags().MarkHidden("attribute-to")
 
@@ -446,6 +449,13 @@ func prepareValidationTarget(
 		return nil, nil
 	}
 
+	// A sidecar the user named is the only one the run may use. The daemon's
+	// temporary one is not: nobody chose it, so it can be replaced.
+	named := ""
+	if !opts.temporary {
+		named = opts.sidecarID
+	}
+
 	var existingIDs []string
 	var freshIDs []string
 	if opts.sidecarID != "" {
@@ -477,12 +487,25 @@ func prepareValidationTarget(
 		}
 	}
 
-	pool, err := setupValidatePool(ctx, client, opts, image, tokenSource, poolSize, activeSidecar, existingIDs, freshIDs, statusFn, workDir, projectDir)
+	pool, err := setupValidatePool(ctx, client, opts, tokenSource, activeSidecar, sidecar.PoolOptions{
+		Size:        poolSize,
+		Image:       image,
+		WorkDir:     workDir,
+		StateDir:    projectDir,
+		ExistingIDs: existingIDs,
+		FreshIDs:    freshIDs,
+		Pinned:      named != "",
+	}, statusFn)
 	if err != nil {
 		return nil, err
 	}
 	entry, err := pool.Acquire(ctx)
 	if err != nil {
+		if named != "" {
+			if unavailable := namedSidecarError(named, err); unavailable != nil {
+				return nil, unavailable
+			}
+		}
 		return nil, fmt.Errorf("acquire validation sidecar: %w", err)
 	}
 	opts.sidecarID = entry.ID
@@ -1657,28 +1680,22 @@ func mapValidateError(r validate.Result, err error) (validate.Result, error) {
 
 // setupValidatePool resolves a validate pool at the capacity selected by the
 // execution plan, reusing cached sidecars when possible and creating or
-// replacing members through the pool lifecycle when needed. workDir is synced
-// to its members; projectDir resolves the org and keys the pool's state.
-func setupValidatePool(ctx context.Context, client *circleci.Client, opts *validateOpts, image, tokenSource string, n int, active *sidecar.ActiveSidecar, existingIDs, freshIDs []string, statusFn iostream.StatusFunc, workDir, projectDir string) (*sidecar.Pool, error) {
-	statusFn(iostream.LevelStep, fmt.Sprintf("Preparing sidecar pool with capacity %d...", n))
+// replacing members through the pool lifecycle when needed. poolOpts.WorkDir is
+// synced to its members; poolOpts.StateDir resolves the org and keys the pool's
+// state.
+func setupValidatePool(ctx context.Context, client *circleci.Client, opts *validateOpts, tokenSource string, active *sidecar.ActiveSidecar, poolOpts sidecar.PoolOptions, statusFn iostream.StatusFunc) (*sidecar.Pool, error) {
+	statusFn(iostream.LevelStep, fmt.Sprintf("Preparing sidecar pool with capacity %d...", poolOpts.Size))
 	resolvedOrgID := opts.orgID
 	if resolvedOrgID == "" && active != nil {
 		resolvedOrgID = active.OrgID
 	}
 	if resolvedOrgID == "" {
-		resolvedOrgID, _ = config.ResolveOrgID(projectDir)
+		resolvedOrgID, _ = config.ResolveOrgID(poolOpts.StateDir)
 	}
-	pool, err := sidecar.NewPool(ctx, client, sidecar.PoolOptions{
-		Size:        n,
-		Name:        "validate",
-		OrgID:       resolvedOrgID,
-		Image:       image,
-		WorkDir:     workDir,
-		StateDir:    projectDir,
-		RepoPath:    validationRepoPath(opts.workdir, active),
-		ExistingIDs: existingIDs,
-		FreshIDs:    freshIDs,
-	}, statusFn)
+	poolOpts.Name = "validate"
+	poolOpts.OrgID = resolvedOrgID
+	poolOpts.RepoPath = validationRepoPath(opts.workdir, active)
+	pool, err := sidecar.NewPool(ctx, client, poolOpts, statusFn)
 	if err != nil {
 		if sshErr := sshSessionError(err); sshErr != nil {
 			return nil, sshErr

@@ -90,3 +90,8 @@ type AsyncValidateResponse struct {
 type CollectResponse struct {
 	Tasks []TaskState `json:"tasks"`
 }
+
+// TemporarySidecarFlag is the hidden validate flag the daemon adds next to
+// --sidecar-id for a sidecar it created for the run. Nobody named that sidecar,
+// so the run may replace it.
+const TemporarySidecarFlag = "temporary-sidecar"

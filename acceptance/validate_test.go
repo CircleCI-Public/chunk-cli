@@ -584,10 +584,10 @@ func TestValidateRunRemoteUsesSSH(t *testing.T) {
 
 	reqs := cci.Recorder.AllRequests()
 
-	// Pool setup probes the requested sidecar for staleness, then bundle sync
-	// opens the real SSH session. Both must target the explicit ID.
+	// A named sidecar is never replaced, so it is not probed for staleness: the
+	// sync's own SSH session is the only one.
 	addKeyReqs := filterByPath(reqs, "/api/v3/sidecar/instances/sidecar-123/ssh/add-key")
-	assert.Equal(t, len(addKeyReqs), 2, "expected a stale probe and rsync pool add-key request; got: %v", reqs)
+	assert.Equal(t, len(addKeyReqs), 1, "expected only the sync's add-key request; got: %v", reqs)
 	createReqs := filterByPath(reqs, "/api/v3/sidecar/instances")
 	assert.Equal(t, len(createReqs), 0, "explicit target must not create another sidecar; got: %v", reqs)
 

@@ -390,7 +390,7 @@ func (d *daemon) runValidateNow(ctx context.Context, req chunkd.ValidateRequest,
 			return chunkd.ValidateResponse{ExitCode: 1, Stderr: provisionFailure(err, req.OrgID, image)}
 		}
 		defer func() { _ = d.prov.delete(context.Background(), id) }()
-		args = append(append([]string(nil), args...), "--sidecar-id", id)
+		args = append(append([]string(nil), args...), "--sidecar-id", id, "--"+chunkd.TemporarySidecarFlag)
 	}
 
 	var stdout, stderr bytes.Buffer

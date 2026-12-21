@@ -149,6 +149,7 @@ type FakeCircleCI struct {
 	StaleIDs                  map[string]bool // IDs that return 404 from the add-key endpoint
 	NotFoundBeforeAddKey      map[string]int  // initial add-key calls that return 404 before succeeding
 	OutdatedIDs               map[string]bool // IDs that return an out-of-date 410 from the add-key endpoint
+	PausedIDs                 map[string]bool // IDs that return a paused 409 from the add-key endpoint
 	StaleAfterAddKey          map[string]int  // successful add-key calls allowed before an ID returns 404
 	addKeyCalls               map[string]int
 	CreateSnapshotStatusCode  int // override for POST /sidecar/snapshots
@@ -476,6 +477,10 @@ func (f *FakeCircleCI) handleAddSSHKey(c *gin.Context) {
 	}
 	if f.OutdatedIDs[id] {
 		c.JSON(http.StatusGone, gin.H{"message": "This sidecar is out of date, recreate it"})
+		return
+	}
+	if f.PausedIDs[id] {
+		c.JSON(http.StatusConflict, gin.H{"message": "sidecar is paused"})
 		return
 	}
 	if f.AddKeyStatusCode != 0 {

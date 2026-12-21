@@ -66,7 +66,7 @@ chunk
 │   --remote                        # Run using the active sidecar pool
 │   --parallel <n>                  # Max sidecars for remote commands (0: auto, up to 3)
 │   --mark-remote                   # Mark [name] (or all commands) remote in config, then exit
-│   --sidecar-id <id>               # Remote execution in specific sidecar
+│   --sidecar-id <id>               # Run remote commands on this sidecar or fail; never creates another
 │   --org-id <id>                   # Organization ID (used when creating a new sidecar)
 │   --workdir <path>                # Working directory on sidecar
 │   --project <path>                # Override project directory

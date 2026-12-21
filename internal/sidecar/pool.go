@@ -45,6 +45,7 @@ type Pool struct {
 	image    string
 	name     string
 	repoPath string
+	pinned   bool
 
 	// statePath is where the pool's state is kept; legacyStatePath, when set,
 	// is read when it has nothing.
@@ -88,6 +89,14 @@ type PoolOptions struct {
 	RepoPath    string
 	ExistingIDs []string
 	FreshIDs    []string
+	// Pinned means the caller named the existing sidecars: one that is gone or
+	// out of date fails the pool instead of being replaced.
+	Pinned bool
+}
+
+// memberOptions is how a pool treats members that are missing or gone.
+type memberOptions struct {
+	pinned bool
 }
 
 func poolStatePath(stateDir, name string) (string, error) {
@@ -198,7 +207,7 @@ func NewPool(
 	for _, id := range opts.FreshIDs {
 		freshIDs[id] = true
 	}
-	return assemblePool(ctx, client, opts.Size, opts.Name, opts.OrgID, image, repoPath, opts.WorkDir, statePath, legacyStatePath, existingIDs, freshIDs, status)
+	return assemblePool(ctx, client, opts.Size, opts.Name, opts.OrgID, image, repoPath, opts.WorkDir, statePath, legacyStatePath, existingIDs, freshIDs, memberOptions{pinned: opts.Pinned}, status)
 }
 
 func assemblePool(
@@ -208,6 +217,7 @@ func assemblePool(
 	name, orgID, image, repoPath, workDir, statePath, legacyStatePath string,
 	existingIDs []string,
 	freshIDs map[string]bool,
+	members memberOptions,
 	status iostream.StatusFunc,
 ) (*Pool, error) {
 	aliveExisting := existingIDs[:0:0]
@@ -215,7 +225,9 @@ func assemblePool(
 	staleFlags := make([]bool, len(existingIDs))
 	var swg sync.WaitGroup
 	for i, id := range existingIDs {
-		if freshIDs[id] {
+		// A pinned member is never replaced, so there is nothing to learn from
+		// probing it: its own sync reports what is wrong with it.
+		if freshIDs[id] || members.pinned {
 			continue
 		}
 		swg.Add(1)
@@ -234,6 +246,21 @@ func assemblePool(
 		aliveExisting = append(aliveExisting, id)
 	}
 
+	newCount := n - len(aliveExisting)
+	pool := &Pool{
+		free:            make(chan *PoolEntry, n),
+		updates:         make(chan struct{}, 1),
+		client:          client,
+		workDir:         workDir,
+		statePath:       statePath,
+		legacyStatePath: legacyStatePath,
+		orgID:           orgID,
+		image:           image,
+		name:            name,
+		repoPath:        repoPath,
+		pinned:          members.pinned,
+	}
+
 	cleanCtx := context.Background()
 	if len(staleIDs) > 0 {
 		var delWg sync.WaitGroup
@@ -249,7 +276,6 @@ func assemblePool(
 	}
 
 	goodNew := make([]string, 0, n-len(aliveExisting))
-	newCount := n - len(aliveExisting)
 	var cloneSnapshotID, cloneSeedID string
 	if newCount > 0 {
 		seedIdx := len(aliveExisting)
@@ -302,33 +328,24 @@ func assemblePool(
 		entries[i] = &PoolEntry{ID: id, RepoPath: repoPath, Client: client}
 	}
 
-	free := make(chan *PoolEntry, n)
 	for _, entry := range entries[len(aliveExisting):] {
-		free <- entry
+		pool.free <- entry
 	}
-	pool := &Pool{
-		free:            free,
-		updates:         make(chan struct{}, 1),
-		ids:             allIDs,
-		entries:         entries,
-		client:          client,
-		workDir:         workDir,
-		statePath:       statePath,
-		legacyStatePath: legacyStatePath,
-		orgID:           orgID,
-		image:           image,
-		name:            name,
-		repoPath:        repoPath,
-		pendingSyncs:    len(aliveExisting),
-		pendingCreates:  pendingCreates,
-	}
+	pool.ids = allIDs
+	pool.entries = entries
+	pool.pendingSyncs = len(aliveExisting)
+	pool.pendingCreates = pendingCreates
 
-	if err := pool.persistState(); err != nil {
-		deleteSidecars(client, goodNew)
-		if cloneSeedID != "" {
-			_ = client.DeleteSidecar(cleanCtx, cloneSeedID)
+	// A pinned member may turn out to be unusable, and then the state must not
+	// name it.
+	if !members.pinned {
+		if err := pool.persistState(); err != nil {
+			deleteSidecars(client, goodNew)
+			if cloneSeedID != "" {
+				_ = client.DeleteSidecar(cleanCtx, cloneSeedID)
+			}
+			return nil, fmt.Errorf("pool state: %w", err)
 		}
-		return nil, fmt.Errorf("pool state: %w", err)
 	}
 	if cloneSnapshotID != "" {
 		pool.startCloneCreation(ctx, cloneSnapshotID, cloneSeedID, newCount, staleIDs, status)
@@ -746,7 +763,7 @@ func (p *Pool) startBackgroundSync(ctx context.Context, sidecarIDs []string, fre
 			defer func() { <-sem }()
 
 			err := poolSync(ctx, p.client, id, freshIDs[id], entry.RepoPath, p.dir(), status)
-			if isStaleSyncError(err) {
+			if isStaleSyncError(err) && !p.pinned {
 				stale := entry
 				entry, err = p.replaceStaleEntry(ctx, stale, status)
 				if err == nil {
