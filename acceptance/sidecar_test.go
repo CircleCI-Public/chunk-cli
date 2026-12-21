@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -10,7 +11,9 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
+	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/binary"
 	testenv "github.com/CircleCI-Public/chunk-cli/internal/testing/env"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakes"
@@ -227,6 +230,78 @@ func TestSidecarsCreateWithoutSizeSendsNone(t *testing.T) {
 	attrs := body["data"].(map[string]any)["attributes"].(map[string]any)
 	_, sent := attrs["size"]
 	assert.Assert(t, !sent, "size was sent: %v", attrs)
+}
+
+// --size alone gets the default image, even when the project records an image
+// and the org has a snapshot for the repo: a snapshot has no size to choose.
+func TestSidecarsCreateWithSizeAloneSendsNoImage(t *testing.T) {
+	cci := fakes.NewFakeCircleCI()
+	cci.Snapshots = []fakes.Snapshot{{ID: "snap-repo", OrgID: "org-aaa", Name: "test-repo"}}
+	srv := httptest.NewServer(cci)
+	t.Cleanup(srv.Close)
+
+	workDir := gitrepo.SetupGitRepo(t, "test-org", "test-repo")
+	err := config.SaveProjectConfig(workDir, &config.ProjectConfig{
+		Validation: &config.ValidationConfig{SidecarImage: "snap-recorded"},
+	})
+	assert.NilError(t, err)
+
+	env := testenv.NewTestEnv(t)
+	env.CircleCIURL = srv.URL
+
+	result := binary.RunCLI(t, []string{
+		"sidecar", "create", "--org-id", "org-aaa", "--size", "2xlarge",
+	}, env, workDir)
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+
+	createReqs := filterByMethod(cci.Recorder.AllRequests(), "POST", "/api/v3/sidecar/instances")
+	assert.Equal(t, len(createReqs), 1)
+
+	var body map[string]any
+	err = json.Unmarshal(createReqs[0].Body, &body)
+	assert.NilError(t, err)
+	attrs := body["data"].(map[string]any)["attributes"].(map[string]any)
+	assert.Check(t, cmp.Equal(attrs["size"], "2xlarge"))
+	_, sent := attrs["image"]
+	assert.Check(t, !sent, "image was sent: %v", attrs)
+}
+
+// A 400 on a create with --size gets advice about the size, not about the org.
+func TestSidecarsCreateExplainsARefusedSize(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{
+			name: "without an image",
+			want: []string{"The default image may not be built at 2xlarge yet", "Pass a system image with --image"},
+		},
+		{
+			name: "with a snapshot",
+			args: []string{"--image", "snap-1"},
+			want: []string{"--size needs a system image", "create the sidecar at the size you want, then snapshot it"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cci := fakes.NewFakeCircleCI()
+			cci.CreateStatusCode = http.StatusBadRequest
+			srv := httptest.NewServer(cci)
+			t.Cleanup(srv.Close)
+
+			env := testenv.NewTestEnv(t)
+			env.CircleCIURL = srv.URL
+
+			args := append([]string{"sidecar", "create", "--org-id", "org-aaa", "--size", "2xlarge"}, tt.args...)
+			result := binary.RunCLI(t, args, env, env.HomeDir)
+
+			assert.Check(t, result.ExitCode != 0)
+			for _, want := range tt.want {
+				assert.Check(t, cmp.Contains(result.Stderr, want))
+			}
+		})
+	}
 }
 
 func TestSidecarsCreateRejectsAnUnknownSize(t *testing.T) {
