@@ -655,6 +655,8 @@ chunk
   `validate` and `review` use the same mechanism.
 - **Sidecar commands refuse a missing, extra or empty argument** with exit code
   2. `sidecar exec` and `sidecar ssh` pass theirs to the remote command.
+- **An empty `--sidecar-id` is refused** with exit code 2 by every sidecar
+  command that has the flag. Leave the flag out to use the active sidecar.
 - **`sidecar delete` requires the sidecar ID as an argument.** It never defaults
   to the active sidecar.
 - `sidecar current` prints the owning session (`session <8 chars>`) alongside the

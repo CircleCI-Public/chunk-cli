@@ -35,6 +35,7 @@ func newSidecarCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:                "sidecar",
 		Short:              "Manage sidecars",
+		PersistentPreRunE:  refuseEmptySidecarID,
 		RunE:               groupRunE,
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 	}
@@ -56,6 +57,21 @@ func newSidecarCmd() *cobra.Command {
 	cmd.AddCommand(newSidecarSetupCmd())
 
 	return cmd
+}
+
+// refuseEmptySidecarID refuses --sidecar-id "" on every command under sidecar,
+// where it would otherwise read as "the active sidecar": it is usually an unset
+// shell variable.
+func refuseEmptySidecarID(cmd *cobra.Command, _ []string) error {
+	f := cmd.Flags().Lookup("sidecar-id")
+	if f == nil || !f.Changed || f.Value.String() != "" {
+		return nil
+	}
+	return newUserError("--sidecar-id is empty.").
+		withCode("command.invalid_args").
+		withSuggestion("Pass a sidecar ID, or leave --sidecar-id out to use the active sidecar.").
+		withExitCode(ExitBadArgs).
+		withoutDetail()
 }
 
 // resolveSidecarID fills in sidecarID from the active sidecar file if it is empty.

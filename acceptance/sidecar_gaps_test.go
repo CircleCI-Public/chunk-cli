@@ -606,3 +606,54 @@ func TestSidecarCommandsRefuseBadArguments(t *testing.T) {
 		})
 	}
 }
+
+func TestSidecarCommandsRefuseAnEmptySidecarID(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "exec",
+			args: []string{"exec", "--command", "true"},
+		},
+		{
+			name: "add-ssh-key",
+			args: []string{"add-ssh-key", "--public-key", "ssh-ed25519 AAAA"},
+		},
+		{
+			name: "ssh",
+			args: []string{"ssh"},
+		},
+		{
+			name: "sync",
+			args: []string{"sync"},
+		},
+		{
+			name: "setup",
+			args: []string{"setup"},
+		},
+		{
+			name: "snapshot create",
+			args: []string{"snapshot", "create", "--name", "snap"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cci := fakes.NewFakeCircleCI()
+			srv := httptest.NewServer(cci)
+			t.Cleanup(srv.Close)
+			env := testenv.NewTestEnv(t)
+			env.CircleCIURL = srv.URL
+			workDir := t.TempDir()
+
+			result := binary.RunCLI(t, []string{"sidecar", "use", "sb-active"}, env, workDir)
+			assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+
+			args := append([]string{"sidecar"}, tt.args...)
+			result = binary.RunCLI(t, append(args, "--sidecar-id", ""), env, workDir)
+			assert.Check(t, cmp.Equal(result.ExitCode, 2))
+			assert.Check(t, cmp.Contains(result.Stderr, "--sidecar-id is empty."))
+			assert.Check(t, !strings.Contains(result.Stderr, "Usage:"), "stderr: %s", result.Stderr)
+			assert.Check(t, cmp.Len(cci.Recorder.AllRequests(), 0), "nothing was sent to the API")
+		})
+	}
+}
