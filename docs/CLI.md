@@ -237,6 +237,9 @@ chunk
   guessing the wrong prepared environment produces failures that look like the
   repo's own. Selection never fails a run: an unreachable snapshot API is
   warned about and treated as no match.
+  The choice is made again each time `chunk validate` or `chunk signoff` has to
+  create a sidecar: an image that an earlier run used is not reused once the
+  config stops naming it.
 - **`sidecar create --size` without `--image` boots the default image**
   at that size. It ignores `validation.sidecarImage` and skips snapshot
   selection, since a snapshot keeps the size of the sidecar it was taken from.

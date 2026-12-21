@@ -422,17 +422,19 @@ func sidecarShardRunner(client *circleci.Client, rc config.ResolvedConfig, orgID
 			}
 			return shards
 		}
+		poolStatus := func(level iostream.Level, message string) { statusFn(level, c.Name+": "+message) }
 		statusFn(iostream.LevelInfo, fmt.Sprintf("%s: preparing a pool of %d sidecars", c.Name, total))
 		active, _ := sidecar.LoadActive(ctx)
 		pool, err := sidecar.NewPool(ctx, client, sidecar.PoolOptions{
-			Size:     total,
-			Name:     parallelPoolName(c.Name),
-			OrgID:    orgID,
-			Image:    resolveImage(c.Name, configOrEmpty(dir)),
-			WorkDir:  checkout,
-			StateDir: dir,
-			RepoPath: validationRepoPath("", active),
-		}, func(level iostream.Level, message string) { statusFn(level, c.Name+": "+message) })
+			Size:         total,
+			Name:         parallelPoolName(c.Name),
+			OrgID:        orgID,
+			Image:        resolveImage(c.Name, configOrEmpty(dir)),
+			WorkDir:      checkout,
+			StateDir:     dir,
+			RepoPath:     validationRepoPath("", active),
+			ResolveImage: snapshotResolver(client, orgID, dir, poolStatus, outputStreams),
+		}, poolStatus)
 		if err != nil {
 			if authErr := notAuthorized("create sidecars", rc.CircleCITokenSource, err); authErr != nil {
 				return unknown(authErr)

@@ -458,6 +458,7 @@ func prepareValidationTarget(
 
 	var existingIDs []string
 	var freshIDs []string
+	var resolver func(context.Context) string
 	if opts.sidecarID != "" {
 		existingIDs = []string{opts.sidecarID}
 		if activeSidecar != nil {
@@ -484,18 +485,22 @@ func prepareValidationTarget(
 		}
 		if created {
 			freshIDs = []string{opts.sidecarID}
+			// The first sidecar's image was picked a moment ago: the rest of the
+			// pool gets the same one, and the snapshots are not listed twice.
+			resolver = func(context.Context) string { return resolvedImage }
 		}
 	}
 
 	pool, err := setupValidatePool(ctx, client, opts, tokenSource, activeSidecar, sidecar.PoolOptions{
-		Size:        poolSize,
-		Image:       image,
-		WorkDir:     workDir,
-		StateDir:    projectDir,
-		ExistingIDs: existingIDs,
-		FreshIDs:    freshIDs,
-		Pinned:      named != "",
-	}, statusFn)
+		Size:         poolSize,
+		Image:        image,
+		WorkDir:      workDir,
+		StateDir:     projectDir,
+		ExistingIDs:  existingIDs,
+		FreshIDs:     freshIDs,
+		Pinned:       named != "",
+		ResolveImage: resolver,
+	}, statusFn, streams)
 	if err != nil {
 		return nil, err
 	}
@@ -1175,6 +1180,8 @@ type parallelPoolSettings struct {
 	image        string
 	repoPath     string
 	tokenSource  string
+	// streams takes the warning when the snapshots cannot be listed.
+	streams iostream.Streams
 }
 
 // resolveParallelPoolSettings returns the settings a parallel command's pool is
@@ -1201,6 +1208,7 @@ func resolveParallelPoolSettings(ctx context.Context, client *circleci.Client, o
 		image:       image,
 		repoPath:    validationRepoPath(opts.workdir, active),
 		tokenSource: tokenSource,
+		streams:     streams,
 	}, nil
 }
 
@@ -1264,13 +1272,14 @@ func runParallelCommand(
 	}
 	statusFn(iostream.LevelInfo, fmt.Sprintf("%s: preparing a pool of %d sidecars", cmd.Name, total))
 	pool, err := sidecar.NewPool(ctx, settings.client, sidecar.PoolOptions{
-		Size:     total,
-		Name:     parallelPoolName(cmd.Name),
-		OrgID:    settings.orgID,
-		Image:    settings.image,
-		WorkDir:  localWorkDir,
-		StateDir: localWorkDir,
-		RepoPath: settings.repoPath,
+		Size:         total,
+		Name:         parallelPoolName(cmd.Name),
+		OrgID:        settings.orgID,
+		Image:        settings.image,
+		WorkDir:      localWorkDir,
+		StateDir:     localWorkDir,
+		RepoPath:     settings.repoPath,
+		ResolveImage: snapshotResolver(settings.client, settings.orgID, localWorkDir, poolStatus, settings.streams),
 	}, poolStatus)
 	if err != nil {
 		// A missing SSH key or a bad token becomes a user error.
@@ -1687,7 +1696,7 @@ func mapValidateError(r validate.Result, err error) (validate.Result, error) {
 // replacing members through the pool lifecycle when needed. poolOpts.WorkDir is
 // synced to its members; poolOpts.StateDir resolves the org and keys the pool's
 // state.
-func setupValidatePool(ctx context.Context, client *circleci.Client, opts *validateOpts, tokenSource string, active *sidecar.ActiveSidecar, poolOpts sidecar.PoolOptions, statusFn iostream.StatusFunc) (*sidecar.Pool, error) {
+func setupValidatePool(ctx context.Context, client *circleci.Client, opts *validateOpts, tokenSource string, active *sidecar.ActiveSidecar, poolOpts sidecar.PoolOptions, statusFn iostream.StatusFunc, streams iostream.Streams) (*sidecar.Pool, error) {
 	statusFn(iostream.LevelStep, fmt.Sprintf("Preparing sidecar pool with capacity %d...", poolOpts.Size))
 	resolvedOrgID := opts.orgID
 	if resolvedOrgID == "" && active != nil {
@@ -1695,6 +1704,9 @@ func setupValidatePool(ctx context.Context, client *circleci.Client, opts *valid
 	}
 	if resolvedOrgID == "" {
 		resolvedOrgID, _ = config.ResolveOrgID(poolOpts.StateDir)
+	}
+	if poolOpts.ResolveImage == nil {
+		poolOpts.ResolveImage = snapshotResolver(client, resolvedOrgID, poolOpts.StateDir, statusFn, streams)
 	}
 	poolOpts.Name = "validate"
 	poolOpts.OrgID = resolvedOrgID

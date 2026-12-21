@@ -11,10 +11,12 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
@@ -673,7 +675,7 @@ func TestNewPoolRestoresCreationContext(t *testing.T) {
 	assert.NilError(t, err)
 	pool.Release(entry)
 
-	assert.Equal(t, pool.image, "snapshot-1")
+	assert.Equal(t, pool.image.value, "snapshot-1")
 	assert.Equal(t, entry.RepoPath, "/saved/workspace")
 }
 
@@ -697,7 +699,7 @@ func TestNewPoolKeepsStateAtStatePath(t *testing.T) {
 	assert.NilError(t, err)
 	pool.Release(entry)
 
-	assert.Equal(t, pool.image, "snapshot-1")
+	assert.Equal(t, pool.image.value, "snapshot-1")
 	assert.DeepEqual(t, pool.ids, []string{"existing-sb-1"})
 }
 
@@ -811,7 +813,7 @@ func TestPool_Replace(t *testing.T) {
 	pool := &Pool{
 		client:     env.cl,
 		orgID:      "org-1",
-		image:      "ubuntu:22.04",
+		image:      poolImage{value: "ubuntu:22.04"},
 		name:       "validate",
 		workDir:    env.workDir,
 		repoPath:   DefaultWorkspace("my-repo"),
@@ -951,4 +953,36 @@ func TestPoolWaitSyncedHonoursCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	assert.ErrorIs(t, pool.WaitSynced(ctx), context.Canceled)
+}
+
+// The image is picked once, only when a member has to be replaced, and a picked
+// default image is what the state then remembers.
+func TestNewPoolResolvesTheImageOnceWhenItReplaces(t *testing.T) {
+	env := setupPoolTest(t)
+	t.Chdir(env.workDir)
+	env.cci.StaleAfterAddKey = map[string]int{"sb-1": 1, "sb-2": 1}
+	err := savePoolState(env.statePath, &poolState{Image: "snap-removed"})
+	assert.NilError(t, err)
+	var picks atomic.Int32
+
+	pool, err := NewPool(context.Background(), env.cl, PoolOptions{
+		Size:         2,
+		Name:         "validate",
+		OrgID:        "org-1",
+		WorkDir:      env.workDir,
+		StatePath:    env.statePath,
+		ExistingIDs:  []string{"sb-1", "sb-2"},
+		ResolveImage: func(context.Context) string { picks.Add(1); return "" },
+	}, func(iostream.Level, string) {})
+	assert.NilError(t, err)
+	err = pool.WaitSynced(context.Background())
+	assert.NilError(t, err)
+
+	assert.Check(t, cmp.Equal(picks.Load(), int32(1)))
+	for _, sc := range env.cci.Sidecars {
+		assert.Check(t, cmp.Equal(sc.Image, ""))
+	}
+	state, err := loadPoolState(env.statePath, "")
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Equal(state.Image, ""))
 }

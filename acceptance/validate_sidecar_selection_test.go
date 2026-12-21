@@ -239,3 +239,74 @@ func TestValidateDaemonReplacesItsOwnGoneSidecar(t *testing.T) {
 	// replacement is kept.
 	assert.Check(t, cmp.DeepEqual(deletedSidecars(p.cci), []string{"sidecar-new-1", "sidecar-new-1"}))
 }
+
+func snapshotLists(cci *fakes.FakeCircleCI) []string {
+	var lists []string
+	for _, r := range filterByPath(cci.Recorder.AllRequests(), "/api/v3/sidecar/snapshots") {
+		if r.Method == http.MethodGet {
+			lists = append(lists, r.URL.String())
+		}
+	}
+	return lists
+}
+
+// The image a pool remembers is not used once the config stops naming it: new
+// members boot the snapshot picked now.
+func TestValidateGrowsThePoolFromTheSnapshotPickedNow(t *testing.T) {
+	p := newParallelProject(t, `{"validation":{"sidecarImage":"snap-removed"},"commands":[{"name":"a","run":"true"}]}`, false)
+	first := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+	assert.Equal(t, first.ExitCode, 0, "stderr: %s", first.Stderr)
+
+	p.cci.AddSnapshot(fakes.Snapshot{ID: "snap-repo", OrgID: "org-aaa", Name: "test-repo"})
+	config := `{"commands":[{"name":"a","run":"true"},{"name":"b","run":"true"},{"name":"c","run":"true"}]}`
+	err := os.WriteFile(filepath.Join(p.workDir, ".chunk", "config.json"), []byte(config), 0o644)
+	assert.NilError(t, err)
+	second := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+
+	assert.Equal(t, second.ExitCode, 0, "stderr: %s", second.Stderr)
+	images := createdImages(t, p.cci)
+	assert.Assert(t, len(images) == 4, "want the first run's sidecar, a seed and two clones, got %v", images)
+	assert.Check(t, cmp.DeepEqual(images[:2], []string{"snap-removed", "snap-repo"}))
+
+	// A run that only reuses sidecars lists no snapshots.
+	listed := len(snapshotLists(p.cci))
+	third := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+	assert.Equal(t, third.ExitCode, 0, "stderr: %s", third.Stderr)
+	assert.Check(t, cmp.Len(snapshotLists(p.cci), listed))
+}
+
+// With no image configured and the snapshots not listable, new members boot the
+// default image, not the one the pool remembers.
+func TestValidateUsesTheDefaultImageWhenSnapshotsCannotBeListed(t *testing.T) {
+	p := newParallelProject(t, `{"validation":{"sidecarImage":"snap-removed"},"commands":[{"name":"a","run":"true"}]}`, false, func(cci *fakes.FakeCircleCI) {
+		cci.ListSnapshotsStatusCode = http.StatusInternalServerError
+	})
+	first := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+	assert.Equal(t, first.ExitCode, 0, "stderr: %s", first.Stderr)
+
+	config := `{"commands":[{"name":"a","run":"true"},{"name":"b","run":"true"}]}`
+	err := os.WriteFile(filepath.Join(p.workDir, ".chunk", "config.json"), []byte(config), 0o644)
+	assert.NilError(t, err)
+	second := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+
+	assert.Equal(t, second.ExitCode, 0, "stderr: %s", second.Stderr)
+	assert.Check(t, cmp.DeepEqual(createdImages(t, p.cci), []string{"snap-removed", ""}))
+	assert.Check(t, cmp.Contains(second.Stderr, "could not list snapshots"))
+}
+
+// The pool of a command with parallelism forgets a removed image too.
+func TestValidateParallelPoolBootsTheSnapshotPickedNow(t *testing.T) {
+	p := newParallelProject(t, `{"validation":{"sidecarImage":"snap-removed"},"commands":[{"name":"test","run":"true","parallelism":2}]}`, false)
+	first := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+	assert.Equal(t, first.ExitCode, 0, "stderr: %s", first.Stderr)
+	before := len(createdImages(t, p.cci))
+
+	p.cci.AddSnapshot(fakes.Snapshot{ID: "snap-repo", OrgID: "org-aaa", Name: "test-repo"})
+	config := `{"commands":[{"name":"test","run":"true","parallelism":3}]}`
+	err := os.WriteFile(filepath.Join(p.workDir, ".chunk", "config.json"), []byte(config), 0o644)
+	assert.NilError(t, err)
+	second := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+
+	assert.Equal(t, second.ExitCode, 0, "stderr: %s", second.Stderr)
+	assert.Check(t, cmp.DeepEqual(createdImages(t, p.cci)[before:], []string{"snap-repo"}))
+}

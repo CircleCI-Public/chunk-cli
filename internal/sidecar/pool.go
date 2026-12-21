@@ -42,7 +42,7 @@ type Pool struct {
 	client   *circleci.Client
 	workDir  string
 	orgID    string
-	image    string
+	image    poolImage
 	name     string
 	repoPath string
 	pinned   bool
@@ -92,11 +92,43 @@ type PoolOptions struct {
 	// Pinned means the caller named the existing sidecars: one that is gone or
 	// out of date fails the pool instead of being replaced.
 	Pinned bool
+	// ResolveImage picks the image when Image is empty, the first time a sidecar
+	// has to be created. When set, the image remembered in pool state is not used.
+	ResolveImage func(ctx context.Context) string
 }
 
 // memberOptions is how a pool treats members that are missing or gone.
 type memberOptions struct {
-	pinned bool
+	pinned       bool
+	resolveImage func(context.Context) string
+}
+
+// poolImage is the image a pool's new members boot. When resolve is set and no
+// image is, the image is picked the first time a member needs it, and once
+// however many members ask.
+type poolImage struct {
+	mu       sync.Mutex
+	value    string
+	resolve  func(context.Context) string
+	resolved bool
+}
+
+func (i *poolImage) get(ctx context.Context) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.value == "" && i.resolve != nil && !i.resolved {
+		i.value = i.resolve(ctx)
+		i.resolved = true
+	}
+	return i.value
+}
+
+// saved is the image to record in the pool's state, and whether it was picked
+// by resolve: a picked "" is the default image, not an unknown one.
+func (i *poolImage) saved() (image string, resolved bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.value, i.resolved
 }
 
 func poolStatePath(stateDir, name string) (string, error) {
@@ -182,7 +214,7 @@ func NewPool(
 		repoPath = DefaultWorkspace(repo)
 	}
 	image := opts.Image
-	if image == "" && state != nil {
+	if image == "" && opts.ResolveImage == nil && state != nil {
 		image = state.Image
 	}
 
@@ -207,7 +239,7 @@ func NewPool(
 	for _, id := range opts.FreshIDs {
 		freshIDs[id] = true
 	}
-	return assemblePool(ctx, client, opts.Size, opts.Name, opts.OrgID, image, repoPath, opts.WorkDir, statePath, legacyStatePath, existingIDs, freshIDs, memberOptions{pinned: opts.Pinned}, status)
+	return assemblePool(ctx, client, opts.Size, opts.Name, opts.OrgID, image, repoPath, opts.WorkDir, statePath, legacyStatePath, existingIDs, freshIDs, memberOptions{pinned: opts.Pinned, resolveImage: opts.ResolveImage}, status)
 }
 
 func assemblePool(
@@ -255,7 +287,7 @@ func assemblePool(
 		statePath:       statePath,
 		legacyStatePath: legacyStatePath,
 		orgID:           orgID,
-		image:           image,
+		image:           poolImage{value: image, resolve: members.resolveImage},
 		name:            name,
 		repoPath:        repoPath,
 		pinned:          members.pinned,
@@ -279,7 +311,7 @@ func assemblePool(
 	var cloneSnapshotID, cloneSeedID string
 	if newCount > 0 {
 		seedIdx := len(aliveExisting)
-		seed, err := Create(ctx, client, orgID, fmt.Sprintf("%s-%d", name, seedIdx), image, "")
+		seed, err := Create(ctx, client, orgID, fmt.Sprintf("%s-%d", name, seedIdx), pool.image.get(ctx), "")
 		if err != nil {
 			return nil, fmt.Errorf("create sidecar %d: %w", seedIdx, err)
 		}
@@ -370,7 +402,7 @@ func (p *Pool) Replace(ctx context.Context, dead *PoolEntry, status iostream.Sta
 	cleanupCtx := context.WithoutCancel(ctx)
 	_ = p.client.DeleteSidecar(cleanupCtx, dead.ID)
 
-	sc, err := Create(ctx, p.client, p.orgID, fmt.Sprintf("%s-rebuilt-%d", p.name, time.Now().UTC().UnixNano()), p.image, "")
+	sc, err := Create(ctx, p.client, p.orgID, fmt.Sprintf("%s-rebuilt-%d", p.name, time.Now().UTC().UnixNano()), p.image.get(ctx), "")
 	if err != nil {
 		err = fmt.Errorf("replace: create sidecar: %w", err)
 		p.retire(dead, err)
@@ -536,12 +568,13 @@ func (p *Pool) persistState() error {
 	p.stateMu.Lock()
 	defer p.stateMu.Unlock()
 
+	image, imageResolved := p.image.saved()
 	p.mu.Lock()
 	state := &poolState{
 		SidecarIDs: slices.Clone(p.ids),
 		RepoPath:   p.repoPath,
 		OrgID:      p.orgID,
-		Image:      p.image,
+		Image:      image,
 	}
 	p.mu.Unlock()
 
@@ -556,7 +589,7 @@ func (p *Pool) persistState() error {
 		if state.OrgID == "" {
 			state.OrgID = stored.OrgID
 		}
-		if state.Image == "" {
+		if state.Image == "" && !imageResolved {
 			state.Image = stored.Image
 		}
 	}
@@ -808,7 +841,7 @@ func (p *Pool) replaceStaleEntry(ctx context.Context, stale *PoolEntry, status i
 	status(iostream.LevelInfo, fmt.Sprintf("sidecar %s became stale during sync, creating replacement...", stale.ID))
 	_ = p.client.DeleteSidecar(context.Background(), stale.ID)
 
-	sc, err := Create(ctx, p.client, p.orgID, fmt.Sprintf("%s-rebuilt-%d", p.name, time.Now().UTC().UnixNano()), p.image, "")
+	sc, err := Create(ctx, p.client, p.orgID, fmt.Sprintf("%s-rebuilt-%d", p.name, time.Now().UTC().UnixNano()), p.image.get(ctx), "")
 	if err != nil {
 		return stale, fmt.Errorf("replace stale sidecar: create: %w", err)
 	}

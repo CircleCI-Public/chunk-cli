@@ -1059,7 +1059,7 @@ func TestRunValidationPlanParallelPoolNotAuthorizedIsUserError(t *testing.T) {
 	plan := validate.Plan{
 		ParallelCommands: []config.Command{{Name: "test", Run: "true", Parallelism: 2}},
 	}
-	settings := parallelPoolSettings{client: client, orgID: "org-1", repoPath: "/workspace/repo", tokenSource: "test"}
+	settings := parallelPoolSettings{client: client, orgID: "org-1", repoPath: "/workspace/repo", tokenSource: "test", streams: iostream.Streams{Out: io.Discard, Err: io.Discard}}
 
 	result, err := runValidationPlan(
 		context.Background(), nil, settings, plan, config.ResolvedConfig{}, workDir, workDir, nil, nil,
