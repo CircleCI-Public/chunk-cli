@@ -34,7 +34,7 @@ func newSidecarLogsCmd() *cobra.Command {
 			"Exits non-zero only when reading failed. A command that itself exited\n" +
 			"non-zero is reported on stderr as \"exit status N\" and does not change this\n" +
 			"command's own status, so a failing remote command is not a failing read.",
-		Args:         cobra.ExactArgs(1),
+		Args:         exactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			commandID := args[0]

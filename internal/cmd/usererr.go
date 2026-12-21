@@ -217,7 +217,7 @@ func missingWorkspace(sidecarID, dest, commands string, err error) error {
 	return newUserError(fmt.Sprintf("Workspace not found on sidecar %s.", sidecarID)).
 		withCode("sidecar.workspace_missing").
 		withDetail(fmt.Sprintf("Expected it at %q. Did not run: %s. Remote commands are not run locally.", dest, commands)).
-		withSuggestion("Run 'chunk sidecar env build' to prepare the workspace.").
+		withSuggestion("Run 'chunk sidecar setup' to prepare the workspace.").
 		withExitCode(ExitNotFound).
 		wrap(err)
 }
@@ -363,6 +363,20 @@ func groupRunE(cmd *cobra.Command, args []string) error {
 	return newUserError(fmt.Sprintf("%q is not a %s command. Run '%s --help' for available commands.", args[0], cmd.Name(), cmd.CommandPath())).
 		withCode("command.unknown").
 		withExitCode(ExitBadArgs)
+}
+
+// noArgs refuses arguments, as cobra.NoArgs does, with the exit code for bad
+// arguments and without the usage text.
+func noArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	cmd.SilenceUsage = true
+	return newUserError(fmt.Sprintf("%s takes no arguments, got %q.", cmd.CommandPath(), args[0])).
+		withCode("command.invalid_args").
+		withSuggestion(fmt.Sprintf("Run '%s --help' to see its flags.", cmd.CommandPath())).
+		withExitCode(ExitBadArgs).
+		withoutDetail()
 }
 
 // errNoForce returns a structured error for when a confirmation prompt cannot

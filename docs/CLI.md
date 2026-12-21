@@ -653,6 +653,8 @@ chunk
   out whatever git ignores and keeping ignored files already on the sidecar
   (such as a venv it built). The branch does not need to be pushed to GitHub. Pooled
   `validate` and `review` use the same mechanism.
+- **Sidecar commands refuse a missing, extra or empty argument** with exit code
+  2. `sidecar exec` and `sidecar ssh` pass theirs to the remote command.
 - **`sidecar delete` requires the sidecar ID as an argument.** It never defaults
   to the active sidecar.
 - `sidecar current` prints the owning session (`session <8 chars>`) alongside the

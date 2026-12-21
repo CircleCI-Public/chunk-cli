@@ -24,7 +24,7 @@ func isolateSidecarState(t *testing.T) {
 }
 
 // TestResolveVariantsWorkspaceDefaultsToSidecarHome is the regression guard for a
-// default that used to be ./workspace/<repo>. `chunk sidecar env build` provisions
+// default that used to be ./workspace/<repo>. `chunk sidecar setup` provisions
 // dependencies in <sidecarHome>/<repo> before the snapshot is taken, so syncing
 // anywhere else hands every variant a tree the snapshot never prepared: the
 // commands fail environmentally and every mutant reads as caught.
@@ -36,8 +36,8 @@ func TestResolveVariantsWorkspaceDefaultsToSidecarHome(t *testing.T) {
 
 	ws, err := resolveVariantsWorkspace(context.Background(), "", repoDir)
 	assert.NilError(t, err)
-	// Named after the origin's repo, as `chunk sidecar env build` names it, not
-	// after the checkout's directory.
+	// Named after the origin's repo, as `chunk sidecar setup` names it, not after
+	// the checkout's directory.
 	assert.Equal(t, ws, "/home/runner/my-repo")
 }
 

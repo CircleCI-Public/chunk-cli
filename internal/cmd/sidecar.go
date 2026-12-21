@@ -166,6 +166,7 @@ func newSidecarListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   cmdList,
 		Short: "List sidecars",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			insecureStorage := insecureStorageFlag(cmd)
@@ -235,6 +236,7 @@ func newSidecarCreateCmd() *cobra.Command {
 			"  With --image, the image must be a system image, such as cimg-go:1.27-claude, not a snapshot.\n\n" +
 			"A snapshot keeps the size of the sidecar it was taken from. For one at another size, create the\n" +
 			"sidecar at that size, then snapshot it.",
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if size != "" && !sidecar.ValidSize(size) {
 				return newUserError(fmt.Sprintf("Unknown size %q.", size)).
@@ -471,6 +473,7 @@ func newSidecarAddSSHKeyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add-ssh-key",
 		Short: "Add an SSH public key to a sidecar",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			if err := resolveSidecarID(cmd.Context(), &sidecarID); err != nil {
@@ -603,6 +606,7 @@ func newSidecarSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Sync files to a sidecar",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			if err := resolveSidecarID(cmd.Context(), &sidecarID); err != nil {
@@ -656,7 +660,7 @@ func newSidecarUseCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "use <sidecar-id>",
 		Short: "Set the active sidecar for this project",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			io := iostream.FromCmd(cmd)
 			if err := sidecar.SaveActive(cmd.Context(), sidecar.ActiveSidecar{SidecarIDs: []string{args[0]}}); err != nil {
@@ -674,6 +678,7 @@ func newSidecarCurrentCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "current",
 		Short: "Show the active sidecar",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			active, err := sidecar.LoadActive(cmd.Context())
@@ -711,6 +716,7 @@ func newSidecarForgetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "forget",
 		Short: "Clear the active sidecar",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			if err := sidecar.ClearActive(cmd.Context()); err != nil {
@@ -742,6 +748,7 @@ print only without writing.
 The saved copy omits the detected test command: it is an input to the test
 image's CMD, not a step that runs during setup. Pipe stdout into
 'chunk sidecar build' rather than reusing the saved spec.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			if _, err := os.Stat(dir); err != nil {
@@ -802,6 +809,7 @@ write Dockerfile.test to --dir, and build a Docker test image from it.
 
 Example:
   chunk sidecar env --dir . | chunk sidecar build --dir .`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if tag != "" && !validDockerTag.MatchString(tag) {
 				return &userError{
@@ -907,6 +915,7 @@ Once the snapshot is captured, the source sidecar is deleted to avoid
 leaking the build instance. If the deleted sidecar belonged to the active pool,
 the member is removed from local active-pool state. Launch a new pool member
 from the snapshot with 'chunk sidecar create --image <snapshot-id>'.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			if len(name) > 255 {
@@ -1010,7 +1019,7 @@ func newSidecarSnapshotGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <snapshot-id>",
 		Short: "Get a snapshot by ID",
-		Args:  cobra.ExactArgs(1),
+		Args:  exactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			io := iostream.FromCmd(cmd)
 			insecureStorage := insecureStorageFlag(cmd)
@@ -1047,6 +1056,7 @@ func newSidecarSnapshotListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   cmdList,
 		Short: "List snapshots",
+		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			insecureStorage := insecureStorageFlag(cmd)
@@ -1112,6 +1122,7 @@ Example:
   chunk sidecar setup --dir .
   chunk sidecar setup --dir . --name my-sidecar --org-id <org-id>
   chunk sidecar setup --dir . --force`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			streams := iostream.FromCmd(cmd)
