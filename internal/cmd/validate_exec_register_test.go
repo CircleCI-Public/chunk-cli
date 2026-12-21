@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
@@ -145,6 +146,7 @@ func TestPooledValidateReportsMissingWorkspace(t *testing.T) {
 	ue, ok := errors.AsType[*userError](result.Err)
 	assert.Assert(t, ok)
 	assert.Equal(t, ue.ErrorCode(), "sidecar.workspace_missing")
+	assert.Check(t, cmp.Contains(ue.Suggestion(), "'chunk sidecar setup'"))
 }
 
 // A project whose .chunk sits below the git root registers its commands under

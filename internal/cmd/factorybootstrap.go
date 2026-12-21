@@ -321,7 +321,7 @@ func setupSidecarImage(ctx context.Context, run sidecarImageRun, status iostream
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 		defer cancel()
 		if err := run.Client.DeleteSidecar(cleanupCtx, sc.ID); err != nil {
-			status(iostream.LevelWarn, fmt.Sprintf("Could not delete sidecar %s: %v. Delete it with 'chunk sidecar delete', or wait for it to expire.", sc.ID, err))
+			status(iostream.LevelWarn, fmt.Sprintf("Could not delete sidecar %s: %v. Delete it with 'chunk sidecar delete %s', or wait for it to expire.", sc.ID, err, sc.ID))
 		}
 	}()
 

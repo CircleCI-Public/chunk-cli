@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -216,7 +217,7 @@ func missingWorkspace(sidecarID, dest, commands string, err error) error {
 	return newUserError(fmt.Sprintf("Workspace not found on sidecar %s.", sidecarID)).
 		withCode("sidecar.workspace_missing").
 		withDetail(fmt.Sprintf("Expected it at %q. Did not run: %s. Remote commands are not run locally.", dest, commands)).
-		withSuggestion("Run 'chunk sidecar env build' to prepare the workspace.").
+		withSuggestion("Run 'chunk sidecar setup' to prepare the workspace.").
 		withExitCode(ExitNotFound).
 		wrap(err)
 }
@@ -364,6 +365,20 @@ func groupRunE(cmd *cobra.Command, args []string) error {
 		withExitCode(ExitBadArgs)
 }
 
+// noArgs refuses arguments, as cobra.NoArgs does, with the exit code for bad
+// arguments and without the usage text.
+func noArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	cmd.SilenceUsage = true
+	return newUserError(fmt.Sprintf("%s takes no arguments, got %q.", cmd.CommandPath(), args[0])).
+		withCode("command.invalid_args").
+		withSuggestion(fmt.Sprintf("Run '%s --help' to see its flags.", cmd.CommandPath())).
+		withExitCode(ExitBadArgs).
+		withoutDetail()
+}
+
 // errNoForce returns a structured error for when a confirmation prompt cannot
 // be shown (no TTY / CI environment) and --force was not passed.
 func errNoForce(action string) error {
@@ -371,6 +386,29 @@ func errNoForce(action string) error {
 		withCode("interactivity.no_force").
 		withSuggestion("Pass --force to bypass this confirmation.").
 		withExitCode(ExitBadArgs)
+}
+
+// exactArgs refuses any number of arguments but n, as cobra.ExactArgs does, with
+// the exit code for bad arguments and without the usage text. It refuses an
+// empty argument too: that is usually an unset shell variable.
+func exactArgs(n int) cobra.PositionalArgs { //nolint:unparam // every caller takes one argument today
+	return func(cmd *cobra.Command, args []string) error {
+		var msg string
+		switch {
+		case len(args) != n:
+			msg = fmt.Sprintf("%s takes exactly %d argument(s), got %d.", cmd.CommandPath(), n, len(args))
+		case slices.Contains(args, ""):
+			msg = fmt.Sprintf("%s got an empty argument.", cmd.CommandPath())
+		default:
+			return nil
+		}
+		cmd.SilenceUsage = true
+		return newUserError(msg).
+			withCode("command.invalid_args").
+			withSuggestion("Run it as: " + cmd.UseLine()).
+			withExitCode(ExitBadArgs).
+			withoutDetail()
+	}
 }
 
 // GoneError returns a formatted error when err contains a 410 Gone status, which

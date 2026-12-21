@@ -99,6 +99,8 @@ chunk
 │   │   --name <name>               # Sidecar name (auto-generated if omitted)
 │   │   --image <image>             # Snapshot ID, or a system image name such as cimg-go:1.27-claude
 │   │   --size <size>               # small, medium, large (default), xlarge or 2xlarge; not with a snapshot
+│   ├── delete <sidecar-id>         # Delete a sidecar
+│   │   -f / --force                # Skip confirmation prompt
 │   ├── use <id>                    # Set the active sidecar for this project
 │   ├── current                     # Show the active sidecar
 │   │   --json                      # Output as JSON
@@ -651,6 +653,12 @@ chunk
   out whatever git ignores and keeping ignored files already on the sidecar
   (such as a venv it built). The branch does not need to be pushed to GitHub. Pooled
   `validate` and `review` use the same mechanism.
+- **Sidecar commands refuse a missing, extra or empty argument** with exit code
+  2. `sidecar exec` and `sidecar ssh` pass theirs to the remote command.
+- **An empty `--sidecar-id` is refused** with exit code 2 by every sidecar
+  command that has the flag. Leave the flag out to use the active sidecar.
+- **`sidecar delete` requires the sidecar ID as an argument.** It never defaults
+  to the active sidecar.
 - `sidecar current` prints the owning session (`session <8 chars>`) alongside the
   name and ID. A sidecar keeps the name it was created with, and adoption transfers
   it without renaming, so the name often carries the session that created it rather

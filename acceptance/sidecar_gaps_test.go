@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/binary"
@@ -546,4 +547,113 @@ func TestSidecarSyncMissingSidecarID(t *testing.T) {
 	combined := result.Stdout + result.Stderr
 	assert.Assert(t, strings.Contains(combined, "sidecar-id"),
 		"expected error about missing --sidecar-id, got: %s", combined)
+}
+
+func TestSidecarCommandsRefuseBadArguments(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		args       []string
+		wantStderr string
+	}{
+		{
+			name:       "snapshot create",
+			args:       []string{"snapshot", "create", "sb-pool"},
+			wantStderr: `chunk sidecar snapshot create takes no arguments, got "sb-pool".`,
+		},
+		{
+			name:       "env build",
+			args:       []string{"env", "build"},
+			wantStderr: `chunk sidecar env takes no arguments, got "build".`,
+		},
+		{
+			name:       "json",
+			args:       []string{"list", "stray", "--json"},
+			wantStderr: `"code": "command.invalid_args"`,
+		},
+		{
+			name:       "two arguments to use",
+			args:       []string{"use", "a", "b"},
+			wantStderr: "chunk sidecar use takes exactly 1 argument(s), got 2.",
+		},
+		{
+			name:       "no argument to logs",
+			args:       []string{"logs"},
+			wantStderr: "chunk sidecar logs takes exactly 1 argument(s), got 0.",
+		},
+		{
+			name:       "no argument to snapshot get, json",
+			args:       []string{"snapshot", "get", "--json"},
+			wantStderr: `"code": "command.invalid_args"`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cci := fakes.NewFakeCircleCI()
+			cci.Sidecars = []fakes.Sidecar{{ID: "sb-active", Name: "active", OrgID: "org-aaa"}}
+			srv := httptest.NewServer(cci)
+			t.Cleanup(srv.Close)
+			env := testenv.NewTestEnv(t)
+			env.CircleCIURL = srv.URL
+			workDir := t.TempDir()
+
+			result := binary.RunCLI(t, []string{"sidecar", "use", "sb-active"}, env, workDir)
+			assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+
+			result = binary.RunCLI(t, append([]string{"sidecar"}, tt.args...), env, workDir)
+			assert.Check(t, cmp.Equal(result.ExitCode, 2))
+			assert.Check(t, cmp.Contains(result.Stderr, tt.wantStderr))
+			assert.Check(t, !strings.Contains(result.Stderr, "Usage:"), "stderr: %s", result.Stderr)
+			assert.Check(t, cmp.Len(cci.Sidecars, 1), "the active sidecar is untouched")
+		})
+	}
+}
+
+func TestSidecarCommandsRefuseAnEmptySidecarID(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		args []string
+	}{
+		{
+			name: "exec",
+			args: []string{"exec", "--command", "true"},
+		},
+		{
+			name: "add-ssh-key",
+			args: []string{"add-ssh-key", "--public-key", "ssh-ed25519 AAAA"},
+		},
+		{
+			name: "ssh",
+			args: []string{"ssh"},
+		},
+		{
+			name: "sync",
+			args: []string{"sync"},
+		},
+		{
+			name: "setup",
+			args: []string{"setup"},
+		},
+		{
+			name: "snapshot create",
+			args: []string{"snapshot", "create", "--name", "snap"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cci := fakes.NewFakeCircleCI()
+			srv := httptest.NewServer(cci)
+			t.Cleanup(srv.Close)
+			env := testenv.NewTestEnv(t)
+			env.CircleCIURL = srv.URL
+			workDir := t.TempDir()
+
+			result := binary.RunCLI(t, []string{"sidecar", "use", "sb-active"}, env, workDir)
+			assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+
+			args := append([]string{"sidecar"}, tt.args...)
+			result = binary.RunCLI(t, append(args, "--sidecar-id", ""), env, workDir)
+			assert.Check(t, cmp.Equal(result.ExitCode, 2))
+			assert.Check(t, cmp.Contains(result.Stderr, "--sidecar-id is empty."))
+			assert.Check(t, !strings.Contains(result.Stderr, "Usage:"), "stderr: %s", result.Stderr)
+			assert.Check(t, cmp.Len(cci.Recorder.AllRequests(), 0), "nothing was sent to the API")
+		})
+	}
 }

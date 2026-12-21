@@ -256,7 +256,7 @@ func closePool(ctx context.Context, pool *sidecar.Pool, destroy bool, status ios
 func agentNotInstalled(where string, err error) error {
 	return &userError{
 		msg:        fmt.Sprintf("Claude Code is not installed on %s.", where),
-		suggestion: "Install it in the sidecar image (see 'chunk sidecar env build') and pass --image, or set validation.sidecarImage.",
+		suggestion: "Install it in the sidecar image (see 'chunk sidecar setup') and pass --image, or set validation.sidecarImage.",
 		hideDetail: true,
 		err:        err,
 	}

@@ -8,10 +8,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/envbuilder"
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
@@ -373,4 +376,38 @@ func TestProvisionSidecarChecksEnvFirst(t *testing.T) {
 			assert.Assert(t, !called, "the sidecar was resolved before the env was checked")
 		})
 	}
+}
+
+// Every sidecar command refuses a number of arguments it does not take, as bad
+// arguments.
+func TestSidecarCommandsDeclareArgs(t *testing.T) {
+	// These hand their arguments to the remote command, so any number is right.
+	passThrough := []string{"sidecar exec", "sidecar ssh"}
+
+	checkInvalidArgs := func(t *testing.T, err error) {
+		t.Helper()
+		ue, ok := errors.AsType[*userError](err)
+		if !assert.Check(t, ok, "got %v", err) {
+			return
+		}
+		assert.Check(t, cmp.Equal(ue.ErrorCode(), "command.invalid_args"))
+		assert.Check(t, cmp.Equal(ue.UserExitCode(), ExitBadArgs))
+	}
+
+	var walk func(*cobra.Command)
+	walk = func(c *cobra.Command) {
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+		if c.HasSubCommands() || slices.Contains(passThrough, c.CommandPath()) {
+			return
+		}
+		t.Run(c.CommandPath(), func(t *testing.T) {
+			checkInvalidArgs(t, c.ValidateArgs([]string{"a", "b", "c"}))
+			if strings.Contains(c.Use, "<") { // a required argument
+				checkInvalidArgs(t, c.ValidateArgs(nil))
+			}
+		})
+	}
+	walk(newSidecarCmd())
 }

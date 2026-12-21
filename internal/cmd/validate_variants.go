@@ -231,7 +231,7 @@ func reportVariantSummary(results []variants.Result, statusFn iostream.StatusFun
 //
 // It defers to sidecar.Target.ResolveWorkspace rather than reimplementing the
 // priority order, so variants land where the rest of the CLI puts a workspace:
-// <sidecarHome>/<repo>. That is not a cosmetic detail. `chunk sidecar env build`
+// <sidecarHome>/<repo>. That is not a cosmetic detail. `chunk sidecar setup`
 // provisions dependencies in that directory before the snapshot is taken, so a
 // sync into any other path gets a tree the snapshot never prepared, every
 // command fails for environmental reasons, and every mutant reads as caught.
