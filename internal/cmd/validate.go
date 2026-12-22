@@ -149,6 +149,7 @@ type validateOpts struct {
 	async       bool   // run via the daemon without waiting for the result
 	noDaemon    bool   // bypasses daemon delegation; set by the daemon when calling in-process
 	attributeTo string // project the results belong to, when commands run in a snapshot copy
+	temporary   bool   // sidecarID is one the daemon made for this run, not one the user named
 }
 
 func newValidateCmd() *cobra.Command {
@@ -191,6 +192,8 @@ func newValidateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.async, "async", false, "Run in the background via the chunk daemon and report on a later run")
 	cmd.Flags().BoolVar(&opts.noDaemon, "no-daemon", false, "")
 	_ = cmd.Flags().MarkHidden("no-daemon")
+	cmd.Flags().BoolVar(&opts.temporary, chunkd.TemporarySidecarFlag, false, "")
+	_ = cmd.Flags().MarkHidden(chunkd.TemporarySidecarFlag)
 	cmd.Flags().StringVar(&opts.attributeTo, "attribute-to", "", "")
 	_ = cmd.Flags().MarkHidden("attribute-to")
 
@@ -446,8 +449,16 @@ func prepareValidationTarget(
 		return nil, nil
 	}
 
+	// A sidecar the user named is the only one the run may use. The daemon's
+	// temporary one is not: nobody chose it, so it can be replaced.
+	named := ""
+	if !opts.temporary {
+		named = opts.sidecarID
+	}
+
 	var existingIDs []string
 	var freshIDs []string
+	var resolver func(context.Context) string
 	if opts.sidecarID != "" {
 		existingIDs = []string{opts.sidecarID}
 		if activeSidecar != nil {
@@ -474,15 +485,32 @@ func prepareValidationTarget(
 		}
 		if created {
 			freshIDs = []string{opts.sidecarID}
+			// The first sidecar's image was picked a moment ago: the rest of the
+			// pool gets the same one, and the snapshots are not listed twice.
+			resolver = func(context.Context) string { return resolvedImage }
 		}
 	}
 
-	pool, err := setupValidatePool(ctx, client, opts, image, tokenSource, poolSize, activeSidecar, existingIDs, freshIDs, statusFn, workDir, projectDir)
+	pool, err := setupValidatePool(ctx, client, opts, tokenSource, activeSidecar, sidecar.PoolOptions{
+		Size:         poolSize,
+		Image:        image,
+		WorkDir:      workDir,
+		StateDir:     projectDir,
+		ExistingIDs:  existingIDs,
+		FreshIDs:     freshIDs,
+		Pinned:       named != "",
+		ResolveImage: resolver,
+	}, statusFn, streams)
 	if err != nil {
 		return nil, err
 	}
 	entry, err := pool.Acquire(ctx)
 	if err != nil {
+		if named != "" {
+			if unavailable := namedSidecarError(named, err); unavailable != nil {
+				return nil, unavailable
+			}
+		}
 		return nil, fmt.Errorf("acquire validation sidecar: %w", err)
 	}
 	opts.sidecarID = entry.ID
@@ -750,15 +778,19 @@ func validateEnvFlag(envVarsFlag []string) error {
 // image is the sidecar image this process would have booted, sent so the
 // daemon's sidecar matches a --no-daemon run's.
 //
+// sidecarID is the sidecar the user named, if any, which the daemon then runs on
+// instead of making one.
+//
 // The run is never offered to the background: the caller waits for the
 // verdict, and only --async (a different endpoint) releases it.
-func runValidateViaDaemon(workDir string, args []string, circleCIToken, orgID, image string, streams iostream.Streams) error {
+func runValidateViaDaemon(workDir string, args []string, circleCIToken, orgID, image, sidecarID string, streams iostream.Streams) error {
 	req := chunkd.ValidateRequest{
 		Args:         args,
 		ProjectRoot:  workDir,
 		WorkDir:      workDir,
 		OrgID:        orgID,
 		SidecarImage: image,
+		SidecarID:    sidecarID,
 	}
 	// Forward local credentials only over the Unix socket (isolated to the local
 	// filesystem). Over TCP the remote daemon runs with its own credentials and
@@ -838,7 +870,7 @@ func delegateToDaemon(opts *validateOpts, workDir, circleCIToken, orgID, image s
 		return tryAsyncDelegate(workDir, circleCIToken, streams)
 	}
 	if shouldUseDaemon(opts.noDaemon) {
-		err := runValidateViaDaemon(workDir, os.Args[1:], circleCIToken, orgID, image, streams)
+		err := runValidateViaDaemon(workDir, os.Args[1:], circleCIToken, orgID, image, opts.sidecarID, streams)
 		// ErrDaemonUnavailable covers two cases: the daemon disappeared between
 		// the IsDaemonCompatible check and the POST (connection refused), and the
 		// daemon lacks the /validate endpoint because it is from an older build
@@ -1148,6 +1180,8 @@ type parallelPoolSettings struct {
 	image        string
 	repoPath     string
 	tokenSource  string
+	// streams takes the warning when the snapshots cannot be listed.
+	streams iostream.Streams
 }
 
 // resolveParallelPoolSettings returns the settings a parallel command's pool is
@@ -1174,6 +1208,7 @@ func resolveParallelPoolSettings(ctx context.Context, client *circleci.Client, o
 		image:       image,
 		repoPath:    validationRepoPath(opts.workdir, active),
 		tokenSource: tokenSource,
+		streams:     streams,
 	}, nil
 }
 
@@ -1237,13 +1272,16 @@ func runParallelCommand(
 	}
 	statusFn(iostream.LevelInfo, fmt.Sprintf("%s: preparing a pool of %d sidecars", cmd.Name, total))
 	pool, err := sidecar.NewPool(ctx, settings.client, sidecar.PoolOptions{
-		Size:     total,
-		Name:     parallelPoolName(cmd.Name),
-		OrgID:    settings.orgID,
-		Image:    settings.image,
-		WorkDir:  localWorkDir,
-		StateDir: localWorkDir,
-		RepoPath: settings.repoPath,
+		Size:         total,
+		Name:         parallelPoolName(cmd.Name),
+		OrgID:        settings.orgID,
+		Image:        settings.image,
+		WorkDir:      localWorkDir,
+		StateDir:     localWorkDir,
+		RepoPath:     settings.repoPath,
+		ResolveImage: snapshotResolver(settings.client, settings.orgID, localWorkDir, poolStatus, settings.streams),
+
+		AnnounceCreation: true,
 	}, poolStatus)
 	if err != nil {
 		// A missing SSH key or a bad token becomes a user error.
@@ -1556,6 +1594,7 @@ func resolveOrCreateSidecarID(ctx context.Context, client *circleci.Client, side
 		image = autoSelectSnapshotImage(ctx, client, resolvedOrgID, projectDir, newStatusFunc(streams), streams)
 	}
 	sandboxName := sidecarAutoName(ctx, projectDir)
+	statusFn(iostream.LevelInfo, "creating a sidecar from "+sidecar.ImageLabel(image))
 	sc, err := sidecar.Create(ctx, client, resolvedOrgID, sandboxName, image, "")
 	if err != nil {
 		if authErr := cannotCreateSidecar(resolvedOrgID, orgSource(orgID, projectDir), err); authErr != nil {
@@ -1657,28 +1696,26 @@ func mapValidateError(r validate.Result, err error) (validate.Result, error) {
 
 // setupValidatePool resolves a validate pool at the capacity selected by the
 // execution plan, reusing cached sidecars when possible and creating or
-// replacing members through the pool lifecycle when needed. workDir is synced
-// to its members; projectDir resolves the org and keys the pool's state.
-func setupValidatePool(ctx context.Context, client *circleci.Client, opts *validateOpts, image, tokenSource string, n int, active *sidecar.ActiveSidecar, existingIDs, freshIDs []string, statusFn iostream.StatusFunc, workDir, projectDir string) (*sidecar.Pool, error) {
-	statusFn(iostream.LevelStep, fmt.Sprintf("Preparing sidecar pool with capacity %d...", n))
+// replacing members through the pool lifecycle when needed. poolOpts.WorkDir is
+// synced to its members; poolOpts.StateDir resolves the org and keys the pool's
+// state.
+func setupValidatePool(ctx context.Context, client *circleci.Client, opts *validateOpts, tokenSource string, active *sidecar.ActiveSidecar, poolOpts sidecar.PoolOptions, statusFn iostream.StatusFunc, streams iostream.Streams) (*sidecar.Pool, error) {
+	statusFn(iostream.LevelStep, fmt.Sprintf("Preparing sidecar pool with capacity %d...", poolOpts.Size))
 	resolvedOrgID := opts.orgID
 	if resolvedOrgID == "" && active != nil {
 		resolvedOrgID = active.OrgID
 	}
 	if resolvedOrgID == "" {
-		resolvedOrgID, _ = config.ResolveOrgID(projectDir)
+		resolvedOrgID, _ = config.ResolveOrgID(poolOpts.StateDir)
 	}
-	pool, err := sidecar.NewPool(ctx, client, sidecar.PoolOptions{
-		Size:        n,
-		Name:        "validate",
-		OrgID:       resolvedOrgID,
-		Image:       image,
-		WorkDir:     workDir,
-		StateDir:    projectDir,
-		RepoPath:    validationRepoPath(opts.workdir, active),
-		ExistingIDs: existingIDs,
-		FreshIDs:    freshIDs,
-	}, statusFn)
+	if poolOpts.ResolveImage == nil {
+		poolOpts.ResolveImage = snapshotResolver(client, resolvedOrgID, poolOpts.StateDir, statusFn, streams)
+	}
+	poolOpts.Name = "validate"
+	poolOpts.AnnounceCreation = true
+	poolOpts.OrgID = resolvedOrgID
+	poolOpts.RepoPath = validationRepoPath(opts.workdir, active)
+	pool, err := sidecar.NewPool(ctx, client, poolOpts, statusFn)
 	if err != nil {
 		if sshErr := sshSessionError(err); sshErr != nil {
 			return nil, sshErr

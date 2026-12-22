@@ -11,10 +11,12 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
@@ -284,7 +286,7 @@ func TestAssemblePool_CreatesAndSyncsAll(t *testing.T) {
 	t.Chdir(env.workDir)
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 
 	a, err := pool.Acquire(context.Background())
@@ -309,7 +311,7 @@ func TestPoolIDs_ReflectsClonedMembersOnceAcquirable(t *testing.T) {
 	t.Chdir(env.workDir)
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 
 	a, err := pool.Acquire(context.Background())
@@ -330,7 +332,7 @@ func TestAssemblePool_CreateFailure_ReturnsError(t *testing.T) {
 	env.cci.CreateStatusCode = 500
 
 	_, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.Assert(t, err != nil)
 	assert.Equal(t, countPoolDeletes(env.cci), 0)
 }
@@ -341,7 +343,7 @@ func TestAssemblePool_AllCloneCreatesFail(t *testing.T) {
 	env.cci.CreateErrorAfter = 1
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	_, err = pool.Acquire(context.Background())
 	assert.ErrorContains(t, err, "create sidecar")
@@ -354,7 +356,7 @@ func TestAssemblePool_PartialCloneFailureKeepsSuccessfulClone(t *testing.T) {
 	env.cci.CreateErrorAfter = 2
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	entry, err := pool.Acquire(context.Background())
 	assert.NilError(t, err)
@@ -385,7 +387,7 @@ func TestAssemblePool_CloneIsAvailableBeforeAllCreatesFinish(t *testing.T) {
 	})
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	t.Cleanup(func() { pool.Close(context.Background()) })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -409,7 +411,7 @@ func TestPoolCloseKeepsClonesThatFinishWhileWaiting(t *testing.T) {
 	env.cci.CreateWait = map[int]<-chan struct{}{2: blocked, 3: blocked}
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -436,7 +438,7 @@ func TestPoolCloseCancelsCreatesWhenContextEnds(t *testing.T) {
 	t.Cleanup(func() { close(blocked) })
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -458,7 +460,7 @@ func TestPoolDestroyWaitsForCloneCreationBeforeReturning(t *testing.T) {
 	t.Cleanup(func() { close(blocked) })
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -480,7 +482,7 @@ func TestPoolDestroyKeepsUndeletedSidecarsInState(t *testing.T) {
 	t.Chdir(env.workDir)
 
 	pool, err := assemblePool(context.Background(), env.cl, 1, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	env.cci.DeleteStatusCode = 500
 
@@ -498,7 +500,7 @@ func TestAssemblePool_SyncFailure_CleansUp(t *testing.T) {
 	env.cci.AddKeyStatusCode = 500
 
 	_, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.Assert(t, err != nil)
 	assert.Equal(t, countPoolDeletes(env.cci), 1)
 	assert.Equal(t, len(env.cci.Sidecars), 0)
@@ -510,7 +512,7 @@ func TestAssemblePool_StaleExisting_ReplacedAutomatically(t *testing.T) {
 	env.cci.StaleIDs = map[string]bool{"stale-sb-1": true, "stale-sb-2": true}
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"stale-sb-1", "stale-sb-2"}, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"stale-sb-1", "stale-sb-2"}, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	entries := drainPoolEntries(context.Background(), t, pool, 2)
 	releasePoolEntries(pool, entries)
@@ -532,7 +534,7 @@ func TestAssemblePool_OutdatedExisting_ReplacedAutomatically(t *testing.T) {
 	}))
 
 	pool, err := assemblePool(ctx, env.cl, 1, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"outdated-sb-1"}, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"outdated-sb-1"}, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	entry, err := pool.Acquire(ctx)
 	assert.NilError(t, err)
@@ -577,7 +579,7 @@ func TestAssemblePool_SidecarGoneDuringSync_ReplacedAutomatically(t *testing.T) 
 	}))
 
 	pool, err := assemblePool(context.Background(), env.cl, 1, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"existing-sb-1"}, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"existing-sb-1"}, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	entry, err := pool.Acquire(context.Background())
 	assert.NilError(t, err)
@@ -599,7 +601,7 @@ func TestAssemblePool_OrdinaryExistingSyncFailureDoesNotReplace(t *testing.T) {
 	env.cci.AddKeyStatusCode = 500
 
 	pool, err := assemblePool(context.Background(), env.cl, 1, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"existing-sb-1"}, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"existing-sb-1"}, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	_, err = pool.Acquire(context.Background())
 	assert.Assert(t, err != nil)
@@ -613,7 +615,7 @@ func TestAssemblePool_ReuseExisting_OnlyCreatesGap(t *testing.T) {
 	t.Chdir(env.workDir)
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"existing-sb-1"}, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"existing-sb-1"}, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	assert.Equal(t, len(pool.ids), 2)
 	assert.Equal(t, countPoolRequests(env.cci, "POST", createSidecarPath), 1)
@@ -625,7 +627,7 @@ func TestAssemblePool_FreshExistingSkipsStaleProbe(t *testing.T) {
 	t.Chdir(env.workDir)
 
 	pool, err := assemblePool(context.Background(), env.cl, 1, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"fresh-sb-1"}, map[string]bool{"fresh-sb-1": true}, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"fresh-sb-1"}, map[string]bool{"fresh-sb-1": true}, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	entry, err := pool.Acquire(context.Background())
 	assert.NilError(t, err)
@@ -640,7 +642,7 @@ func TestAssemblePool_FreshExistingRetriesProvisioningLag(t *testing.T) {
 	env.cci.NotFoundBeforeAddKey = map[string]int{"fresh-sb-1": 1}
 
 	pool, err := assemblePool(context.Background(), env.cl, 1, "validate", "org-1", "snapshot-1",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"fresh-sb-1"}, map[string]bool{"fresh-sb-1": true}, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"fresh-sb-1"}, map[string]bool{"fresh-sb-1": true}, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	t.Cleanup(func() { pool.Close(context.Background()) })
 	entry, err := pool.Acquire(context.Background())
@@ -673,7 +675,7 @@ func TestNewPoolRestoresCreationContext(t *testing.T) {
 	assert.NilError(t, err)
 	pool.Release(entry)
 
-	assert.Equal(t, pool.image, "snapshot-1")
+	assert.Equal(t, pool.image.value, "snapshot-1")
 	assert.Equal(t, entry.RepoPath, "/saved/workspace")
 }
 
@@ -697,7 +699,7 @@ func TestNewPoolKeepsStateAtStatePath(t *testing.T) {
 	assert.NilError(t, err)
 	pool.Release(entry)
 
-	assert.Equal(t, pool.image, "snapshot-1")
+	assert.Equal(t, pool.image.value, "snapshot-1")
 	assert.DeepEqual(t, pool.ids, []string{"existing-sb-1"})
 }
 
@@ -811,7 +813,7 @@ func TestPool_Replace(t *testing.T) {
 	pool := &Pool{
 		client:     env.cl,
 		orgID:      "org-1",
-		image:      "ubuntu:22.04",
+		image:      poolImage{value: "ubuntu:22.04"},
 		name:       "validate",
 		workDir:    env.workDir,
 		repoPath:   DefaultWorkspace("my-repo"),
@@ -859,7 +861,7 @@ func TestPool_100Sidecars_NoGoroutineLeak(t *testing.T) {
 	noopStatus := iostream.StatusFunc(func(_ iostream.Level, _ string) {})
 
 	pool, err := assemblePool(ctx, env.cl, n, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, noopStatus)
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, noopStatus)
 	assert.NilError(t, err)
 	entries := drainPoolEntries(ctx, t, pool, n)
 	assert.Equal(t, len(pool.ids), n)
@@ -870,7 +872,7 @@ func TestPool_100Sidecars_NoGoroutineLeak(t *testing.T) {
 	baseline := runtime.NumGoroutine()
 
 	pool2, err := assemblePool(ctx, env.cl, n, "validate", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", pool.ids, nil, noopStatus)
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", pool.ids, nil, memberOptions{}, noopStatus)
 	assert.NilError(t, err)
 	assert.Equal(t, len(pool2.ids), n)
 	releasePoolEntries(pool2, drainPoolEntries(ctx, t, pool2, n))
@@ -898,7 +900,7 @@ func TestPoolWaitSyncedReportsBeforeReturning(t *testing.T) {
 		msgs = append(msgs, msg)
 	}
 	pool, err := assemblePool(context.Background(), env.cl, 2, "review", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"existing-sb-1", "existing-sb-2"}, nil, status)
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", []string{"existing-sb-1", "existing-sb-2"}, nil, memberOptions{}, status)
 	assert.NilError(t, err)
 
 	a, err := pool.Acquire(t.Context())
@@ -931,7 +933,7 @@ func TestPoolWaitSyncedReportsPartialFailure(t *testing.T) {
 	env.cci.CreateErrorAfter = 2
 
 	pool, err := assemblePool(context.Background(), env.cl, 2, "review", "org-1", "ubuntu:22.04",
-		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, func(iostream.Level, string) {})
+		DefaultWorkspace("my-repo"), env.workDir, env.statePath, "", nil, nil, memberOptions{}, func(iostream.Level, string) {})
 	assert.NilError(t, err)
 	t.Cleanup(func() { pool.Close(context.Background()) })
 
@@ -951,4 +953,116 @@ func TestPoolWaitSyncedHonoursCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	assert.ErrorIs(t, pool.WaitSynced(ctx), context.Canceled)
+}
+
+// The image is picked once, only when a member has to be replaced, and a picked
+// default image is what the state then remembers.
+func TestNewPoolResolvesTheImageOnceWhenItReplaces(t *testing.T) {
+	env := setupPoolTest(t)
+	t.Chdir(env.workDir)
+	env.cci.StaleAfterAddKey = map[string]int{"sb-1": 1, "sb-2": 1}
+	err := savePoolState(env.statePath, &poolState{Image: "snap-removed"})
+	assert.NilError(t, err)
+	var picks atomic.Int32
+	var msgs messages
+
+	pool, err := NewPool(context.Background(), env.cl, PoolOptions{
+		Size:             2,
+		Name:             "validate",
+		OrgID:            "org-1",
+		WorkDir:          env.workDir,
+		StatePath:        env.statePath,
+		ExistingIDs:      []string{"sb-1", "sb-2"},
+		ResolveImage:     func(context.Context) string { picks.Add(1); return "" },
+		AnnounceCreation: true,
+	}, msgs.status)
+	assert.NilError(t, err)
+	err = pool.WaitSynced(context.Background())
+	assert.NilError(t, err)
+
+	assert.Check(t, cmp.Equal(picks.Load(), int32(1)))
+	for _, sc := range env.cci.Sidecars {
+		assert.Check(t, cmp.Equal(sc.Image, ""))
+	}
+	state, err := loadPoolState(env.statePath, "")
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Equal(state.Image, ""))
+	for _, id := range []string{"sb-1", "sb-2"} {
+		want := "sidecar " + id + " became stale during sync, creating replacement from the default image..."
+		assert.Check(t, msgs.contain(want), "want %q in %v", want, msgs.lines)
+	}
+}
+
+// messages collects the status lines a pool reports, from any goroutine.
+type messages struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (m *messages) status(_ iostream.Level, msg string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lines = append(m.lines, msg)
+}
+
+func (m *messages) contain(want string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Contains(m.lines, want)
+}
+
+func TestCreationMessage(t *testing.T) {
+	tests := []struct {
+		name     string
+		kept     int
+		replaced []string
+		added    int
+		image    string
+		want     string
+	}{
+		{
+			name:  "new pool of one",
+			added: 1,
+			image: "snap-1",
+			want:  "creating 1 sidecar from image snap-1",
+		},
+		{
+			name:  "new pool",
+			added: 3,
+			image: "snap-1",
+			want:  "creating 3 sidecars from image snap-1",
+		},
+		{
+			name:  "grown",
+			kept:  1,
+			added: 2,
+			image: "snap-1",
+			want:  "keeping 1 sidecar; creating 2 more from image snap-1",
+		},
+		{
+			name:     "replaced",
+			kept:     2,
+			replaced: []string{"a"},
+			image:    "snap-1",
+			want:     "keeping 2 sidecars; replacing a with a new one from image snap-1",
+		},
+		{
+			name:     "none kept",
+			replaced: []string{"a", "b"},
+			want:     "replacing a, b with 2 new ones from the default image",
+		},
+		{
+			name:     "replaced and grown",
+			kept:     1,
+			replaced: []string{"a"},
+			added:    1,
+			want:     "keeping 1 sidecar; replacing a with a new one and creating 1 more from the default image",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := creationMessage(tt.kept, tt.replaced, tt.added, tt.image)
+			assert.Check(t, cmp.Equal(got, tt.want))
+		})
+	}
 }

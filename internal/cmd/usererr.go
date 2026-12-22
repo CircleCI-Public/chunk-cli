@@ -176,6 +176,15 @@ func outdatedSidecarAPI(err error) error {
 		wrap(err)
 }
 
+// namedSidecarError maps a failure to use the sidecar the user named with
+// --sidecar-id: it is gone, paused or out of date. nil for any other failure.
+func namedSidecarError(sidecarID string, err error) error {
+	if unavailable := sidecarUnavailable(sidecarID, err); unavailable != nil {
+		return unavailable
+	}
+	return GoneError(err)
+}
+
 // sidecarUnavailable maps the two conditions the API reports about a sidecar
 // itself, rather than about the request, into guidance that names it: the
 // sidecar no longer exists, or it is paused. Both leave a bare status code

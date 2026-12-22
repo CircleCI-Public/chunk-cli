@@ -18,6 +18,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/envctx"
 	"github.com/CircleCI-Public/chunk-cli/internal/gitutil"
 	"github.com/CircleCI-Public/chunk-cli/internal/session"
+	"github.com/CircleCI-Public/chunk-cli/internal/sidecar"
 )
 
 // ValidateRunner runs a validate command in-process. projectRoot is the repo
@@ -322,6 +323,15 @@ func (d *daemon) handleValidate(w http.ResponseWriter, r *http.Request) {
 	writeValidateJSON(w, resp)
 }
 
+// validateConfigDir is the directory req's project config is read from, "" when
+// the request names none.
+func validateConfigDir(req chunkd.ValidateRequest) string {
+	if req.WorkDir != "" {
+		return req.WorkDir
+	}
+	return req.ProjectRoot
+}
+
 // validateSidecarImage returns the image to boot the run's sidecar from: the one the
 // caller sent, or else the project's configured snapshot, or "" when there is
 // neither. The sidecar the daemon creates is handed to the subprocess by ID, so
@@ -335,10 +345,7 @@ func validateSidecarImage(req chunkd.ValidateRequest) (string, error) {
 	if req.SidecarImage != "" {
 		return req.SidecarImage, nil
 	}
-	dir := req.WorkDir
-	if dir == "" {
-		dir = req.ProjectRoot
-	}
+	dir := validateConfigDir(req)
 	// With no directory the load would read the daemon's own working
 	// directory, which is some other project's config.
 	if dir == "" {
@@ -379,21 +386,28 @@ func (d *daemon) runValidateNow(ctx context.Context, req chunkd.ValidateRequest,
 	defer d.validateMu.Unlock()
 
 	args := req.Args
-	if d.prov != nil && req.OrgID != "" {
+	var stdout, stderr bytes.Buffer
+	// A sidecar the caller named is the only one the run may use.
+	if d.prov != nil && req.OrgID != "" && req.SidecarID == "" {
 		name := fmt.Sprintf("validate-%x", time.Now().UnixNano())
 		image, err := validateSidecarImage(req)
 		if err != nil {
 			return chunkd.ValidateResponse{ExitCode: 1, Stderr: err.Error()}
 		}
-		id, err := d.prov.create(ctx, req.OrgID, name, image)
+		bootImage := image
+		if dir := validateConfigDir(req); bootImage == "" && dir != "" && d.pickImage != nil {
+			bootImage = d.pickImage(ctx, req.OrgID, dir, &stderr)
+		}
+		_, _ = fmt.Fprintf(&stderr, "  creating a temporary sidecar from %s\n", sidecar.ImageLabel(bootImage))
+		id, err := d.prov.create(ctx, req.OrgID, name, bootImage)
 		if err != nil {
-			return chunkd.ValidateResponse{ExitCode: 1, Stderr: provisionFailure(err, req.OrgID, image)}
+			// image, not bootImage: a picked snapshot is not one the config names.
+			return chunkd.ValidateResponse{ExitCode: 1, Stderr: stderr.String() + provisionFailure(err, req.OrgID, image)}
 		}
 		defer func() { _ = d.prov.delete(context.Background(), id) }()
-		args = append(append([]string(nil), args...), "--sidecar-id", id)
+		args = append(append([]string(nil), args...), "--sidecar-id", id, "--"+chunkd.TemporarySidecarFlag)
 	}
 
-	var stdout, stderr bytes.Buffer
 	exitCode := d.runner(ctx, req.ProjectRoot, req.WorkDir, args, req.Env, &stdout, &stderr)
 
 	// Recorded from synchronous runs too, not just background ones. This is what

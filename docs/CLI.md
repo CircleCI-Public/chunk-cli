@@ -67,7 +67,7 @@ chunk
 │   --remote                        # Run using the active sidecar pool
 │   --parallel <n>                  # Max sidecars for remote commands (0: auto, up to 3)
 │   --mark-remote                   # Mark [name] (or all commands) remote in config, then exit
-│   --sidecar-id <id>               # Remote execution in specific sidecar
+│   --sidecar-id <id>               # Run remote commands on this sidecar or fail; never creates another
 │   --org-id <id>                   # Organization ID (used when creating a new sidecar)
 │   --workdir <path>                # Working directory on sidecar
 │   --project <path>                # Override project directory
@@ -243,6 +243,13 @@ chunk
   guessing the wrong prepared environment produces failures that look like the
   repo's own. Selection never fails a run: an unreachable snapshot API is
   warned about and treated as no match.
+  The choice is made again each time `chunk validate` or `chunk signoff` has to
+  create a sidecar: an image that an earlier run used is not reused once the
+  config stops naming it.
+  Before creating any, the run prints how many sidecars it creates, from which
+  image, and which existing ones it keeps or replaces.
+  A run handed to the chunk daemon picks the image of its temporary sidecar in
+  the same way.
 - **`sidecar create --size` without `--image` boots the default image**
   at that size. It ignores `validation.sidecarImage` and skips snapshot
   selection, since a snapshot keeps the size of the sidecar it was taken from.

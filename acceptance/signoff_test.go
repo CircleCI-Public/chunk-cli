@@ -1403,6 +1403,25 @@ func TestSignoff(t *testing.T) {
 		assert.Check(t, !ranLocally, "stdout: %s", result.Stdout)
 	})
 
+	t.Run("new sidecars boot the snapshot picked now, not a removed image", func(t *testing.T) {
+		t.Parallel()
+		p := newSignoffProject(t)
+		p.setCommands(t, `[{"name":"test","run":"true","remote":true,"parallelism":2,"sidecarImage":"snap-removed"}]`)
+		first := p.signoff(t)
+		assert.Equal(t, first.ExitCode, 0, "stdout: %s\nstderr: %s", first.Stdout, first.Stderr)
+		before := len(createdImages(t, p.cci))
+
+		p.cci.AddSnapshot(fakes.Snapshot{ID: "snap-repo", OrgID: "org-aaa", Name: "test-repo"})
+		p.setCommands(t, `[{"name":"lint","run":"true","remote":true},{"name":"test","run":"true","remote":true,"parallelism":3}]`)
+		second := p.signoff(t)
+
+		assert.Equal(t, second.ExitCode, 0, "stdout: %s\nstderr: %s", second.Stdout, second.Stderr)
+		// One for the shared sidecar, one for test's pool.
+		assert.Check(t, cmp.DeepEqual(createdImages(t, p.cci)[before:], []string{"snap-repo", "snap-repo"}))
+		assert.Check(t, cmp.Contains(second.Stderr, "creating a sidecar from image snap-repo"))
+		assert.Check(t, cmp.Contains(second.Stderr, "test: keeping 2 sidecars; creating 1 more from image snap-repo"))
+	})
+
 	t.Run("no sidecar", func(t *testing.T) {
 		t.Parallel()
 		p := newSignoffProject(t)

@@ -84,6 +84,13 @@ func autoSelectSnapshotImage(
 	return match.Snapshot.ID
 }
 
+// snapshotResolver is autoSelectSnapshotImage as a pool's ResolveImage.
+func snapshotResolver(client *circleci.Client, orgID, workDir string, statusFn iostream.StatusFunc, streams iostream.Streams) func(context.Context) string {
+	return func(ctx context.Context) string {
+		return autoSelectSnapshotImage(ctx, client, orgID, workDir, statusFn, streams)
+	}
+}
+
 // snapshotMissHint explains a no-match in terms of what was searched for, so
 // the user can tell a missing snapshot apart from a mis-detected stack.
 func snapshotMissHint(c sidecar.SnapshotCriteria) string {
