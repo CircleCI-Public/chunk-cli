@@ -267,3 +267,92 @@ func TestLoadProjectConfigIgnoresRemovedStopHookMaxAttempts(t *testing.T) {
 	assert.NilError(t, err)
 	assert.Check(t, cmp.Len(cfg.Commands, 1))
 }
+
+// Hand-edited files a user would rarely have, so they are checked here rather
+// than through the CLI.
+func TestUnsetProjectConfigKey(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		key         string
+		before      string
+		after       string
+		wantRemoved bool
+		wantErr     string
+	}{
+		{
+			name:        "every match whatever its case",
+			key:         "orgID",
+			before:      `{"orgid":"a","signoff":true,"orgID":"b"}`,
+			after:       "{\n  \"signoff\": true\n}\n",
+			wantRemoved: true,
+		},
+		{
+			name:        "escapes and numbers as written",
+			key:         "orgID",
+			before:      `{"orgID":"a","<x>":"\u00e9 & <b>","n":1.50e3}`,
+			after:       "{\n  \"<x>\": \"\\u00e9 & <b>\",\n  \"n\": 1.50e3\n}\n",
+			wantRemoved: true,
+		},
+		{
+			name:   "null file",
+			key:    "orgID",
+			before: `null`,
+			after:  `null`,
+		},
+		{
+			name:   "null validation",
+			key:    "validation.sidecarImage",
+			before: `{"validation":null}`,
+			after:  `{"validation":null}`,
+		},
+		{
+			name:    "file is not an object",
+			key:     "orgID",
+			before:  `[]`,
+			after:   `[]`,
+			wantErr: "parse config.json: not a JSON object",
+		},
+		{
+			name:    "validation is not an object",
+			key:     "validation.sidecarImage",
+			before:  `{"validation":"x"}`,
+			after:   `{"validation":"x"}`,
+			wantErr: "parse config.json: validation: not a JSON object",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeProjectConfig(t, dir, tc.before)
+
+			removed, err := UnsetProjectConfigKey(dir, tc.key)
+
+			if tc.wantErr == "" {
+				assert.Check(t, err)
+			} else {
+				assert.Check(t, cmp.Error(err, tc.wantErr))
+			}
+			assert.Check(t, cmp.Equal(removed, tc.wantRemoved))
+			data, err := os.ReadFile(filepath.Join(dir, ".chunk", "config.json"))
+			assert.NilError(t, err)
+			assert.Check(t, cmp.Equal(string(data), tc.after))
+		})
+	}
+}
+
+func TestUnsetProjectConfigKey_ReadOnlyFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file permissions")
+	}
+	dir := t.TempDir()
+	writeProjectConfig(t, dir, `{"orgID":"a"}`)
+	path := filepath.Join(dir, ".chunk", "config.json")
+	err := os.Chmod(path, 0o400)
+	assert.NilError(t, err)
+
+	_, err = UnsetProjectConfigKey(dir, "orgID")
+
+	assert.Check(t, cmp.ErrorIs(err, os.ErrPermission))
+	data, err := os.ReadFile(path)
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Equal(string(data), `{"orgID":"a"}`))
+}

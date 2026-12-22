@@ -2,7 +2,9 @@ package cmd
 
 import (
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +24,7 @@ func newConfigCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newConfigShowCmd())
 	cmd.AddCommand(newConfigSetCmd())
+	cmd.AddCommand(newConfigUnsetCmd())
 	return cmd
 }
 
@@ -252,6 +255,58 @@ func newConfigSetCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func newConfigUnsetCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "unset <key>",
+		Short: "Remove a project config value",
+		Long: "Remove a key from .chunk/config.json, leaving every other key as it is.\n" +
+			"Removing a key that is not set does nothing.\n\n" +
+			"Keys: " + projectConfigKeyList(),
+		Args: exactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			io := iostream.FromCmd(cmd)
+			key := args[0]
+			if config.ValidConfigKeys[key] {
+				return &userError{
+					code:     "command.invalid_args",
+					msg:      fmt.Sprintf("%s is a user setting, which config unset does not remove.", key),
+					detail:   "Supported keys: " + projectConfigKeyList() + ".",
+					exitCode: ExitBadArgs,
+					errMsg:   fmt.Sprintf("config key %q is not a project key", key),
+				}
+			}
+			if !config.ValidProjectConfigKeys[key] {
+				return &userError{
+					code:     "command.invalid_args",
+					msg:      fmt.Sprintf("Unknown config key: %q.", key),
+					detail:   "Supported keys: " + projectConfigKeyList() + ".",
+					exitCode: ExitBadArgs,
+					errMsg:   fmt.Sprintf("unknown config key %q", key),
+				}
+			}
+			workDir, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			removed, err := config.UnsetProjectConfigKey(workDir, key)
+			if err != nil {
+				return &userError{msg: "Could not update .chunk/config.json.", detail: err.Error(), err: err}
+			}
+			if !removed {
+				io.Printf("%s is not set in .chunk/config.json\n", key)
+				return nil
+			}
+			io.Printf("%s\n", ui.Success("Unset "+key))
+			return nil
+		},
+	}
+}
+
+// projectConfigKeyList names the keys config unset accepts.
+func projectConfigKeyList() string {
+	return strings.Join(slices.Sorted(maps.Keys(config.ValidProjectConfigKeys)), ", ")
 }
 
 func parseBoolValue(key, value string) (bool, error) {

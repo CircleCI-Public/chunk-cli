@@ -397,3 +397,161 @@ func TestConfigSetBackgroundValidationKeys(t *testing.T) {
 	assert.Equal(t, cfg.AsyncValidateMaxLines, 800)
 	assert.DeepEqual(t, cfg.AsyncValidateBlocking, []string{".sql", ".tf"})
 }
+
+// Compared as text, not parsed: the file is checked in to git, so a key that
+// moves or a number that is rewritten shows up in somebody's diff.
+func TestConfigUnset(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		key        string
+		subdir     string // where to run, relative to the repo root
+		before     string // "" means there is no config file
+		after      string
+		wantExit   int
+		wantOutput string
+	}{
+		{
+			name:       "keeps unknown keys and their order",
+			key:        "validation.sidecarImage",
+			before:     "{\n  \"stopHookMaxAttempts\": 3,\n  \"validation\": {\n    \"sidecarImage\": \"snap-123\"\n  },\n  \"orgID\": \"org-xyz\"\n}\n",
+			after:      "{\n  \"stopHookMaxAttempts\": 3,\n  \"orgID\": \"org-xyz\"\n}\n",
+			wantOutput: "Unset validation.sidecarImage",
+		},
+		{
+			name:       "keeps the rest of validation",
+			key:        "validation.sidecarImage",
+			before:     `{"validation": {"sidecarImage": "snap-123", "future": 1.0}}`,
+			after:      "{\n  \"validation\": {\n    \"future\": 1.0\n  }\n}\n",
+			wantOutput: "Unset validation.sidecarImage",
+		},
+		{
+			name:       "last key",
+			key:        "orgID",
+			before:     `{"orgID": "org-xyz"}`,
+			after:      "{}\n",
+			wantOutput: "Unset orgID",
+		},
+		{
+			name:       "repairs a list chunk refuses to load",
+			key:        "asyncValidateInert",
+			before:     `{"asyncValidateInert": ["*.md"], "orgID": "org-xyz"}`,
+			after:      "{\n  \"orgID\": \"org-xyz\"\n}\n",
+			wantOutput: "Unset asyncValidateInert",
+		},
+		{
+			name:       "key not set",
+			key:        "validation.sidecarImage",
+			before:     `{"orgID": "org-xyz"}`,
+			after:      `{"orgID": "org-xyz"}`,
+			wantOutput: "validation.sidecarImage is not set in .chunk/config.json",
+		},
+		{
+			name:       "no config file",
+			key:        "orgID",
+			wantOutput: "orgID is not set in .chunk/config.json",
+		},
+		{
+			name:       "config file in a parent directory",
+			key:        "orgID",
+			subdir:     "sub",
+			before:     `{"orgID": "org-xyz"}`,
+			after:      `{"orgID": "org-xyz"}`,
+			wantOutput: "orgID is not set in .chunk/config.json",
+		},
+		{
+			name:       "user key",
+			key:        "model",
+			before:     `{"orgID": "org-xyz"}`,
+			after:      `{"orgID": "org-xyz"}`,
+			wantExit:   2,
+			wantOutput: "model is a user setting",
+		},
+		{
+			name:       "key config set cannot set",
+			key:        "signoff",
+			before:     `{"signoff": true}`,
+			after:      `{"signoff": true}`,
+			wantExit:   2,
+			wantOutput: `Unknown config key: "signoff"`,
+		},
+		{
+			name:       "invalid JSON",
+			key:        "orgID",
+			before:     `{"orgID": "org-xyz",}`,
+			after:      `{"orgID": "org-xyz",}`,
+			wantExit:   1,
+			wantOutput: "Could not update .chunk/config.json.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.NewTestEnv(t)
+			workDir := gitrepo.SetupGitRepo(t, "test-org", "test-repo")
+			path := filepath.Join(workDir, ".chunk", "config.json")
+			if tc.before != "" {
+				err := os.MkdirAll(filepath.Dir(path), 0o755)
+				assert.NilError(t, err)
+				err = os.WriteFile(path, []byte(tc.before), 0o644)
+				assert.NilError(t, err)
+			}
+			runDir := filepath.Join(workDir, tc.subdir)
+			err := os.MkdirAll(runDir, 0o755)
+			assert.NilError(t, err)
+
+			result := binary.RunCLI(t, []string{"config", "unset", tc.key}, env, runDir)
+
+			assert.Check(t, cmp.Equal(result.ExitCode, tc.wantExit), "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+			assert.Check(t, cmp.Contains(result.Stdout+result.Stderr, tc.wantOutput))
+			data, err := os.ReadFile(path)
+			if tc.before == "" {
+				assert.Check(t, cmp.ErrorIs(err, os.ErrNotExist))
+				return
+			}
+			assert.NilError(t, err)
+			assert.Check(t, cmp.Equal(string(data), tc.after))
+		})
+	}
+}
+
+func TestConfigUnsetWrongArgCount(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantOutput string
+	}{
+		{
+			name:       "no key",
+			args:       []string{"config", "unset"},
+			wantOutput: "chunk config unset takes exactly 1 argument(s), got 0.",
+		},
+		{
+			name:       "two keys",
+			args:       []string{"config", "unset", "orgID", "asyncValidate"},
+			wantOutput: "chunk config unset takes exactly 1 argument(s), got 2.",
+		},
+		{
+			name:       "empty key",
+			args:       []string{"config", "unset", ""},
+			wantOutput: "chunk config unset got an empty argument.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.NewTestEnv(t)
+			workDir := gitrepo.SetupGitRepo(t, "test-org", "test-repo")
+			path := filepath.Join(workDir, ".chunk", "config.json")
+			err := os.MkdirAll(filepath.Dir(path), 0o755)
+			assert.NilError(t, err)
+			before := `{"orgID": "org-xyz", "asyncValidate": "auto"}`
+			err = os.WriteFile(path, []byte(before), 0o644)
+			assert.NilError(t, err)
+
+			result := binary.RunCLI(t, tc.args, env, workDir)
+
+			assert.Check(t, cmp.Equal(result.ExitCode, 2), "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+			assert.Check(t, cmp.Contains(result.Stderr, tc.wantOutput))
+			assert.Check(t, !strings.Contains(result.Stdout+result.Stderr, "Usage:"), "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+			data, err := os.ReadFile(path)
+			assert.NilError(t, err)
+			assert.Check(t, cmp.Equal(string(data), before))
+		})
+	}
+}

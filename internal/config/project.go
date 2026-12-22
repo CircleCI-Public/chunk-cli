@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -223,6 +224,42 @@ func SaveProjectConfig(workDir string, cfg *ProjectConfig) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "config.json"), append(data, '\n'), 0o644)
+}
+
+// UnsetProjectConfigKey removes key, one of ValidProjectConfigKeys, from
+// .chunk/config.json in workDir. It edits the JSON rather than saving a
+// ProjectConfig, which would drop the keys ProjectConfig does not have.
+// It reports whether the key was there; when it was not, or there is no
+// file, nothing is written.
+func UnsetProjectConfigKey(workDir, key string) (bool, error) {
+	path := filepath.Join(workDir, ".chunk", "config.json")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("could not read config.json: %w", err)
+	}
+	var root json.RawMessage
+	if err := json.Unmarshal(data, &root); err != nil {
+		return false, fmt.Errorf("parse config.json: %w", err)
+	}
+	edited, removed, err := removeKey(root, strings.Split(key, "."))
+	if err != nil {
+		return false, fmt.Errorf("parse config.json: %w", err)
+	}
+	if !removed {
+		return false, nil
+	}
+	var buf bytes.Buffer
+	if err := json.Indent(&buf, edited, "", "  "); err != nil {
+		return false, fmt.Errorf("format config.json: %w", err)
+	}
+	buf.WriteByte('\n')
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		return false, fmt.Errorf("could not write config.json: %w", err)
+	}
+	return true, nil
 }
 
 // Validate reports whether the config is usable, for callers assembling one
