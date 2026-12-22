@@ -255,6 +255,9 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 
 // showFlows shows the flow list, with the last plan shown selected.
 func (m Model) showFlows() (Model, tea.Cmd) {
+	if m.planScreen != nil && m.planScreen.Zoomed() {
+		m.planScreen.SetZoom(false)
+	}
 	m.planOpen, m.flowsOpen = false, true
 	m.frame.Clear()
 	m.note = ""
@@ -308,7 +311,7 @@ func (m Model) updateWithPlan(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key.Matches(msg, k.ForceQuit) {
 			return m.forceQuit()
 		}
-		if key.Matches(msg, k.Flows) {
+		if !m.screenZoomed() && key.Matches(msg, k.Flows) {
 			return m.showFlows()
 		}
 		if m.planOpen {
@@ -383,6 +386,12 @@ func (m Model) updateWorkspace(key uint64, msg tea.Msg) (Model, tea.Cmd) {
 // unsent input. The question is asked on Flows, the only screen that shows
 // the note, with the plan kept behind it.
 func (m Model) forceQuit() (Model, tea.Cmd) {
+	if m.planScreen != nil {
+		m.planScreen.SetZoom(false) // the question and the screen it leaves show
+	}
+	if m.flows != nil {
+		m.flows.SetZoom(false)
+	}
 	next, cmd := m.quitWithPlans()
 	if !next.confirmPlanQuit || !next.planOpen {
 		return next, cmd

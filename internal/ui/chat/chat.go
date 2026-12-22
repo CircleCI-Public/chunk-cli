@@ -22,6 +22,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/clipboard"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/textsel"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
 
 // pollInterval is how long the chat waits after a poll's result before it
@@ -143,6 +144,8 @@ type Model struct {
 	width  int
 	height int
 	dark   bool
+	// zoomed is whether the conversation fills the screen alone.
+	zoomed bool
 }
 
 // New is a chat that sends with send, the developer's text and the place's
@@ -230,6 +233,19 @@ func (m Model) Blur() Model {
 	return m
 }
 
+// Zoomed is whether the conversation fills the screen alone.
+func (m Model) Zoomed() bool { return m.zoomed }
+
+// SetZoom shows the conversation alone on the whole screen, or puts the chat
+// back. It drops a selection in progress and the copy note, and leaves the
+// draft in the input as it is; the caller resizes.
+func (m Model) SetZoom(on bool) Model {
+	m.zoomed = on
+	m.drag.Clear()
+	m.note = ""
+	return m
+}
+
 // SetSize lays the chat out for a w×h screen.
 func (m Model) SetSize(w, h int) Model {
 	// A height change moves the status and input rows, a width change rewraps.
@@ -239,6 +255,11 @@ func (m Model) SetSize(w, h int) Model {
 	m.width, m.height = w, h
 	m.input.SetWidth(max(w-borderSize-2*padX, 1))
 	m.view.SetWidth(w)
+	if m.zoomed {
+		m.view.SetHeight(max(1, h-zoom.Rows(h)))
+		m.render()
+		return m
+	}
 	m.view.SetHeight(max(h-headerRows-statusRows-inputRows-borderSize, 1))
 	m.render()
 	return m
@@ -270,7 +291,11 @@ func (m Model) noteExpiry() tea.Cmd {
 
 // pane is the conversation where Content draws it.
 func (m *Model) pane() textsel.Pane {
-	return textsel.Pane{View: &m.view, X: 0, Y: headerRows, Margin: padX, Framed: true}
+	y := headerRows
+	if m.zoomed {
+		y = 0
+	}
+	return textsel.Pane{View: &m.view, X: 0, Y: y, Margin: padX, Framed: true}
 }
 
 func (m Model) spinTick() tea.Cmd {
@@ -417,6 +442,10 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	if m.reason != "" {
 		return m, nil
 	}
+	if m.zoomed {
+		zoom.Scroll(zoom.NewKeys(), msg, &m.view) // the draft in m.input is never touched
+		return m, nil
+	}
 	switch msg.String() {
 	case "enter":
 		text := strings.TrimSpace(m.input.Value())
@@ -514,7 +543,36 @@ func (m Model) header() string {
 	return theme.New(m.dark).Brand.Bold(true).Render(ansi.Truncate(h, max(m.width, 1), "…"))
 }
 
+// zoomHint is the row under a fullscreen conversation, with its newline, or
+// "" on a screen too short for it.
+func (m Model) zoomHint() string {
+	if zoom.Rows(m.height) == 0 {
+		return ""
+	}
+	return "\n" + zoom.Hint(theme.New(m.dark), m.width)
+}
+
 func (m Model) Content() string {
+	if m.zoomed {
+		if m.reason == "" {
+			return m.drag.Draw(m.pane()) + m.zoomHint()
+		}
+		reason := theme.New(m.dark).Dim
+		if m.width > 0 {
+			reason = reason.Width(m.width)
+		}
+		// Padded or cut to the rows above the hint, so the frame is m.height
+		// rows with the hint last, like the zoomed conversation.
+		rows := strings.Split(reason.Render(m.reason), "\n")
+		body := max(0, m.height-zoom.Rows(m.height))
+		if len(rows) > body {
+			rows = rows[:body]
+		}
+		for len(rows) < body {
+			rows = append(rows, "")
+		}
+		return strings.Join(rows, "\n") + m.zoomHint()
+	}
 	if m.reason != "" {
 		reason := theme.New(m.dark).Dim
 		if m.width > 0 {

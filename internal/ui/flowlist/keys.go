@@ -4,6 +4,7 @@ import (
 	"charm.land/bubbles/v2/key"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
 
 // keyMap is the flow list's keys, as its help bar shows them.
@@ -12,6 +13,8 @@ type keyMap struct {
 	Open, Resume, New, Quit                                   key.Binding
 	// Chat is the host's; it is here for its hint.
 	Chat, Delete key.Binding
+	Zoom         key.Binding
+	ForceQuit    key.Binding
 	// Help shows every key the screen answers to, and closes that list.
 	Help key.Binding
 	// showKeys is whether the key list is shown in place of the panes.
@@ -35,6 +38,9 @@ func (m Model) keys() keyMap {
 
 		Chat:   key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "chat")),
 		Delete: key.NewBinding(key.WithKeys("X"), key.WithHelp("X", "delete plan")),
+
+		Zoom:      zoom.NewKeys().Toggle,
+		ForceQuit: key.NewBinding(key.WithKeys("ctrl+c")),
 	}
 	k.Help = key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "keys"))
 	k.showKeys = m.showKeys
@@ -42,6 +48,8 @@ func (m Model) keys() keyMap {
 		k.Help.SetHelp("?", "close")
 	}
 	k.Help.SetEnabled(m.ask == "")
+	_, selected := m.selected()
+	k.Zoom.SetEnabled(selected && m.ask == "")
 	k.Chat.SetEnabled(m.chatKey)
 	k.Delete.SetEnabled(m.deletable() && m.ask == "")
 	listed := len(m.flows) > 0
@@ -58,14 +66,14 @@ func (k keyMap) ShortHelp() []key.Binding {
 	if k.showKeys {
 		return []key.Binding{k.Help, k.Quit}
 	}
-	return []key.Binding{k.New, k.Up, k.Open, k.Resume, k.Chat, k.Delete, k.Quit, k.Help}
+	return []key.Binding{k.New, k.Up, k.Open, k.Resume, k.Chat, k.Zoom, k.Delete, k.Quit, k.Help}
 }
 
 // FullHelp is every key, grouped, for the key list.
 func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Top, k.PageUp, k.HalfUp},
-		{k.Open, k.New, k.Resume, k.Delete, k.Chat},
+		{k.Open, k.New, k.Resume, k.Delete, k.Chat, k.Zoom},
 		{k.Quit, k.Help},
 	}
 }
