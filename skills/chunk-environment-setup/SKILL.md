@@ -1,7 +1,7 @@
 ---
-name: chunk-sidecar-setup
-description: Use when the user says "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "set up smarter testing from scratch", "sidecar onboarding", "new sidecar environment", or "I've never used a chunk sidecar before". Also invoked by the chunk-sidecar skill when first-time setup is selected. This is the interactive onboarding wizard — it covers auth, orgID, sidecar creation, and writing and testing the repo's .chunk/setup script, then either sends factory users to create a factory environment in the web UI or creates a snapshot and hands off to the dev loop.
-version: 1.1.0
+name: chunk-environment-setup
+description: Use when the user says "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "set up smarter testing from scratch", "sidecar onboarding", "new sidecar environment", "set up a factory environment", "create an environment for this repo", "environment setup", or "I've never used a chunk sidecar before". Also invoked by the chunk-sidecar skill when first-time setup is selected. This is the interactive onboarding wizard — it covers auth, orgID, sidecar creation, and writing and testing the repo's .chunk/setup script, then either creates a factory environment for factory users or creates a snapshot and hands off to the dev loop.
+version: 2.0.0
 allowed-tools:
   - Bash(chunk --version)
   - Bash(chunk auth status)
@@ -10,6 +10,7 @@ allowed-tools:
   - Bash(chunk config set:*)
   - Bash(chunk sidecar:*)
   - Bash(chunk validate:*)
+  - Bash(chunk factory environment:*)
   - Bash(cat .chunk/config.json)
   - Bash(cat .chunk/sidecar.json)
   - Bash(ls .circleci/test-suites.yml)
@@ -29,16 +30,16 @@ allowed-tools:
   - Glob
 ---
 
-# Chunk Sidecar Setup (Onboarding Wizard)
+# Chunk Environment Setup (Onboarding Wizard)
 
-This skill walks you through setting up a `chunk` sidecar from scratch. A sidecar is a remote Linux container provisioned on CircleCI. It mirrors your local working tree and runs your build, test, and validate commands in a clean, isolated environment — no local port conflicts, no dependency drift, no "works on my machine."
+This skill walks you through setting up a repo's environment from scratch. The environment is the `.chunk/setup` script: what a fresh Linux machine needs to build and test the repo. The sidecar is where you test it. A sidecar is a remote Linux container provisioned on CircleCI. It mirrors your local working tree and runs your build, test, and validate commands in a clean, isolated environment — no local port conflicts, no dependency drift, no "works on my machine."
 
 **What you'll have by the end:**
 - Auth and credentials verified
 - A tested `.chunk/setup` script that installs your project's dependencies
 - A running sidecar that has run it
 - For plain chunk users: a reusable snapshot so future sessions start in seconds
-- For factory users: the script on your default branch and the steps to create a factory environment in the web UI
+- For factory users: the script on your default branch and a factory environment for the repo
 - `chunk validate` confirmed passing on the sidecar
 
 Work through the stages in order. At each decision point, call `AskUserQuestion` as specified. Do not skip ahead.
@@ -473,24 +474,55 @@ AskUserQuestion:
 
 If the current branch is not `<default>`, offer only the PR option. If `git push origin <default>` is rejected (a protected branch), say so and fall back to the PR option. Never push without the user's answer.
 
-### F3. Create the environment in the web UI
+### F3. Create the factory environment
 
-Take OWNER/NAME from:
+List the factory's environments:
 
 ```bash
-git remote get-url origin
+chunk factory environment list --json
 ```
 
-(`https://github.com/OWNER/NAME.git` and `git@github.com:OWNER/NAME.git` both give `OWNER/NAME`.) If there is no `origin`, or the URL does not parse that way, ask the user for OWNER/NAME. Then tell the user to create the environment on the factory environments page of the CircleCI web UI, with:
+If it asks for `--factory` (no factory, or several, in the org), show the user the factories it lists and ask which one, then pass `--factory <name>` to every command below.
 
-- a name
-- the repo `OWNER/NAME`
-- optionally a size
-- a context only if sessions need secrets (it is optional)
+Take OWNER/NAME from `git remote get-url origin` (`https://github.com/OWNER/NAME.git` and `git@github.com:OWNER/NAME.git` both give `OWNER/NAME`). If there is no `origin`, or the URL does not parse that way, ask the user for OWNER/NAME and pass `--repo OWNER/NAME` to `create` below.
 
-No snapshot is needed. You cannot create it for them: the skill runs no factory command.
+If an environment's `repos` holds this repo's OWNER/NAME, ask:
 
-Then tell the user how a plan uses it: when they hand a plan to a worker in the web UI, they pick this environment under **Sidecar environment** (the default is **Default image**) and choose **Claim with** the sidecar; from the CLI, `factory flow claim-on-sidecar PLAN --environment ENV`. Factory does not pick an environment for them.
+```
+AskUserQuestion:
+  header: "Environment"
+  question: "Environment <name> already sets up <OWNER/NAME>. Use it, or change it?"
+  options:
+    - "Use it as is"  ← Recommended
+    - "Change its size or context"
+      → ask which (for size, use **Choosing a size** below), then run:
+        chunk factory environment update <name> [--size SIZE] [--context CONTEXT]
+```
+
+Otherwise ask the size (see **Choosing a size** below) and whether sessions need a context for secrets (none recommended), then run:
+
+```bash
+chunk factory environment create [--repo OWNER/NAME] [--size SIZE] [--context CONTEXT]
+```
+
+No snapshot is needed: sessions start from the default image and run `.chunk/setup`.
+
+**Choosing a size.** Show the user the sizes:
+
+| Size | vCPU | Memory |
+|---|---|---|
+| small | 1 | 2 GB |
+| medium | 2 | 4 GB |
+| large | 4 | 8 GB |
+| xlarge | 8 | 16 GB |
+| 2xlarge | 16 | 32 GB |
+
+- Recommend the default (omit `--size`). An environment with no size gets the default (currently large), which is the size of the sidecar `.chunk/setup` was just tested on (plain `chunk sidecar create`).
+- Recommend xlarge or 2xlarge instead when `.chunk/setup` or the tests were killed for memory (exit 137 or `Killed`) or ran far slower on the test sidecar than locally.
+- If the user picks a smaller size to save credits, first retest `.chunk/setup` on a sidecar of that size (`chunk sidecar create --size SIZE`, then sync and rerun it as in Stage 5d) before creating the environment.
+- A size applies only to an environment without a snapshot; one made from a snapshot keeps the snapshot's size.
+
+Then tell the user how a plan uses it: when they hand a plan to a worker in the web UI, they pick this environment under **Sidecar environment** (the default is **Default image**) and choose **Claim with** the sidecar; from the CLI, `factory flow claim-on-sidecar PLAN --environment ENV_ID`, where ENV_ID is the environment's ID (the `id` from `chunk factory environment list --json` or the create output), not its name. Factory does not pick an environment for them.
 
 ### F4. What to expect
 
@@ -511,13 +543,13 @@ When Stage 9 validate passes (plain chunk path), tell the user:
 >
 > **Going forward:** run `/chunk-sidecar` to start the dev loop. It will detect your snapshot and offer to launch a new sidecar automatically when needed. For the tight loop: sync → validate, repeat with each set of local edits.
 
-When you have told the user to create the environment (Factory Path F3), tell the user:
+When you have created or chosen the factory environment (Factory Path F3), tell the user:
 
 > Setup complete. Here's what was configured:
 >
 > - OrgID: saved to `.chunk/config.json`
 > - Setup script: `.chunk/setup`, tested twice on the sidecar, on `<default>` (or in the open PR)
-> - Factory environment: create it in the web UI with the repo `<OWNER/NAME>`, then pick it as the sidecar environment when you hand a plan to a worker; each new session runs the script
+> - Factory environment: <name> (<id>) for <OWNER/NAME>, created with chunk factory environment create; pick it as the sidecar environment when you hand a plan to a worker; each new session runs the script
 >
 > **Going forward:** change `.chunk/setup` and push it to `<default>`; each new session runs the current script.
 

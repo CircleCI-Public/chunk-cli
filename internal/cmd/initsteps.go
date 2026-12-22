@@ -25,7 +25,7 @@ import (
 const gitHookCommand = "chunk validate"
 
 // projectSkills are the skills installed into a project.
-var projectSkills = []string{"chunk-sidecar", "chunk-sidecar-setup", "chunk-validate-config"}
+var projectSkills = []string{"chunk-sidecar", "chunk-environment-setup", "chunk-validate-config"}
 
 // detectVCS finds the org and repo of the project's git origin. When there is
 // none to find it says why and returns nil; only a cancelled ctx is an error.
@@ -160,6 +160,9 @@ func installSkills(dir string, status iostream.StatusFunc) {
 		}
 		for _, name := range r.Updated {
 			status(iostream.LevelDone, fmt.Sprintf("Updated %s skill for %s", name, r.Agent))
+		}
+		for _, name := range r.Removed {
+			status(iostream.LevelDone, fmt.Sprintf("Removed %s skill for %s", name, r.Agent))
 		}
 		for _, msg := range r.Errors {
 			status(iostream.LevelWarn, fmt.Sprintf("Could not install skill for %s: %s", r.Agent, msg))

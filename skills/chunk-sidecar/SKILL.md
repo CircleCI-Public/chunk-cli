@@ -54,7 +54,7 @@ AskUserQuestion:
   question: "No sidecar is configured yet. What would you like to do?"
   options:
     - "Walk me through first-time setup"
-      → invoke the chunk-sidecar-setup skill via the Skill tool
+      → invoke the chunk-environment-setup skill via the Skill tool
     - "I have a snapshot ID — create from it"
       → ask user for the snapshot ID, then:
          chunk sidecar create --image <id>
@@ -239,7 +239,7 @@ If `circleci-testsuite` is not installed, fall back to manual validation (see v1
 - **Auth errors (401/403, "token invalid")** — run `chunk auth status`. If the CircleCI token is stale or missing, re-run `chunk auth login` ([Logging in](#logging-in)); otherwise follow the printed remediation.
 - **Sidecar 404 on `current` / `sync` / `validate`** — sidecar was deleted externally. Run `chunk sidecar forget`, return to Step 0.
 - **`permission denied (publickey)`** — run `chunk sidecar add-ssh-key --public-key-file ~/.ssh/chunk_ai.pub`. If it persists, tell user to remove `~/.ssh/chunk_ai*` to regenerate the keypair.
-- **`context deadline exceeded` on SSH or API calls** — sidecar is unhealthy. If `sidecarImage` is set, create a fresh one from snapshot. Otherwise `chunk sidecar forget` and redo setup via `chunk-sidecar-setup`.
+- **`context deadline exceeded` on SSH or API calls** — sidecar is unhealthy. If `sidecarImage` is set, create a fresh one from snapshot. Otherwise `chunk sidecar forget` and redo setup via `chunk-environment-setup`.
 - **Missing binary on sidecar** — `chunk validate --remote --cmd "<install-command>"`. Re-snapshot after `chunk validate` passes.
 - **`chunk validate` ran everything locally** — no command is marked `remote: true`. Run `chunk validate --mark-remote` (see Dev Loop). Do not paper over it with `--remote` on every call.
 - **`sync` errors about merge base** — ask user to push the branch (`git push -u origin <branch>`).

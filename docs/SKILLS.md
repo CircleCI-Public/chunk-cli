@@ -2,7 +2,7 @@
 
 Skills are instruction files for AI coding agents. Installing them teaches agents how to use `chunk` commands — sidecar setup and the remote validation dev loop, plus test gap analysis, CI debugging, and code review — through natural-language triggers.
 
-Skills below are listed alphabetically. If you are setting up for the first time, start with [`chunk-sidecar-setup`](#chunk-sidecar-setup), then use [`chunk-sidecar`](#chunk-sidecar) for the day-to-day loop.
+Skills below are listed alphabetically. If you are setting up for the first time, start with [`chunk-environment-setup`](#chunk-environment-setup), then use [`chunk-sidecar`](#chunk-sidecar) for the day-to-day loop.
 
 ## Installing skills
 
@@ -92,7 +92,7 @@ Smart entry point for all sidecar workflows. Probes your current state (CLI inst
 1. Runs read-only state probes (`chunk --version`, `chunk auth status`, config, `chunk sidecar current`)
 2. Asks what you want to do, with options tailored to your current state
 3. Routes to the matching flow:
-   - No sidecar, no snapshot → delegates to `chunk-sidecar-setup` for first-time onboarding
+   - No sidecar, no snapshot → delegates to `chunk-environment-setup` for first-time onboarding
    - Snapshot configured, no active sidecar → launches from snapshot, then starts the dev loop
    - Active sidecar → sync → validate loop, with options for debug, scaffolding, or snapshot management
 
@@ -116,11 +116,11 @@ Agent: [probes state — active sidecar found]
 
 ---
 
-### chunk-sidecar-setup
+### chunk-environment-setup
 
-**Trigger phrases**: "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "I've never used a chunk sidecar before"
+**Trigger phrases**: "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "I've never used a chunk sidecar before", "set up a factory environment", "create an environment for this repo", "environment setup"
 
-Interactive onboarding wizard for setting up a sidecar from scratch. Also invoked automatically by `chunk-sidecar` when no sidecar or snapshot is configured.
+Interactive onboarding wizard for setting up a repo's environment (the `.chunk/setup` script, tested on a sidecar) from scratch. Also invoked automatically by `chunk-sidecar` when no sidecar or snapshot is configured.
 
 **Prerequisites**:
 - `chunk` CLI installed
@@ -137,9 +137,9 @@ Interactive onboarding wizard for setting up a sidecar from scratch. Also invoke
 7. **Validate** — runs `chunk validate` and loops on failures until it passes
 8. **Snapshot, or factory environment** — asks whether you use factory:
    - Plain chunk: creates a reusable snapshot, persists the image ID in config, launches a clean sidecar from it, and re-verifies.
-   - Factory: commits `.chunk/setup`, asks before pushing it to the default branch (or opens a PR), and points you at the CircleCI web UI to create an environment.
+   - Factory: commits `.chunk/setup`, asks before pushing it to the default branch (or opens a PR), and creates the factory environment with `chunk factory environment create` (or updates the one that already sets up the repo).
 
-Ends with a summary of what was configured and instructions for using `/chunk-sidecar` for the dev loop going forward. For factory users the summary says to create the environment in the web UI; each new session runs the pushed script.
+Ends with a summary of what was configured and instructions for using `/chunk-sidecar` for the dev loop going forward. For factory users the summary names the factory environment it created; each new session runs the pushed script.
 
 ---
 

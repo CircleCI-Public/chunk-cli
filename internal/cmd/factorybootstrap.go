@@ -294,7 +294,7 @@ func setupSidecarImage(ctx context.Context, run sidecarImageRun, status iostream
 	}
 	if env.ProvisioningSteps() == 0 {
 		status(iostream.LevelWarn, "No setup steps detected, so there is no sidecar image to make; chunk factory uses the default image.")
-		status(iostream.LevelInfo, "To set up the environment yourself, ask your agent to run the chunk-sidecar-setup skill.")
+		status(iostream.LevelInfo, "To set up the environment yourself, ask your agent to run the chunk-environment-setup skill.")
 		return "", nil
 	}
 	envVars, err := resolveEnvVars(ctx, run.WorkDir, defaultEnvFile, nil)
