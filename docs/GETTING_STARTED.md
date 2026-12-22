@@ -194,7 +194,7 @@ The skill handles the full loop: auth checks → find active sidecar → sync �
 Skills let your AI coding agent drive the loop above itself, instead of you running each command by hand.
 
 ```bash
-chunk skill install     # install or update all skills
+chunk skill install     # asks which agents to install for, then installs or updates all skills
 chunk skill list        # check installation status
 ```
 

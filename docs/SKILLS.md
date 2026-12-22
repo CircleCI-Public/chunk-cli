@@ -11,7 +11,13 @@ chunk skill install     # install or update all skills
 chunk skill list        # show installation status per agent
 ```
 
-Skills are installed into the configuration directories of whichever agents are present on your machine:
+`chunk skill install` asks which agents to install for. Agents already set up in the project (or, with `--user`, in your home directory) start checked. To skip the question, name them:
+
+    chunk skill install --agent claude,codex
+
+`--agent` is required where there is nobody to ask: without a terminal, with `CI` set, or with `--json`. Agents you leave out are not changed.
+
+Each agent has its own install path:
 
 | Agent | Install path (user scope) | Install path (project scope) |
 |---|---|---|
@@ -196,7 +202,7 @@ Analyzes CircleCI pipeline failures and identifies flaky tests.
 
 ## Keeping skills up to date
 
-Skills are bundled into the `chunk` binary. When you upgrade `chunk`, run `chunk skill install` again to push the updated skill files to your agents.
+Skills are bundled into the `chunk` binary. When you upgrade `chunk`, run `chunk skill install` again to push the updated skill files to your agents. It asks which agents to install for on each run, and only the agents you pick are updated.
 
 ```bash
 chunk upgrade           # update chunk itself

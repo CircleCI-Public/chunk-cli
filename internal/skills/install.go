@@ -147,6 +147,17 @@ func AgentNames() []string {
 	return names
 }
 
+// DetectedAgents lists the agents whose config directory exists.
+func DetectedAgents(scope Scope, baseDir string) []string {
+	var names []string
+	for _, a := range agents(scope, baseDir) {
+		if _, err := os.Stat(a.ConfigDir); err == nil {
+			names = append(names, a.Name)
+		}
+	}
+	return names
+}
+
 // Install installs all embedded skills for the named agents.
 // For ScopeUser, agents whose config dirs do not exist are skipped.
 // For ScopeProject, dirs are created as needed.

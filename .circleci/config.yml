@@ -85,12 +85,12 @@ jobs:
                 name: Verify skill content is embedded
                 command: |
                   mkdir -p ~/.claude
-                  ./dist/chunk skill install --user
+                  ./dist/chunk skill install --user --agent claude
                   echo "OK: user-scope skill content embedded correctly"
                   head -5 ~/.claude/skills/chunk-review/SKILL.md
                   tmpdir=$(mktemp -d)
                   cd "$tmpdir"
-                  ~/project/dist/chunk skill install
+                  ~/project/dist/chunk skill install --agent claude
                   echo "OK: project-scope skill content embedded correctly"
                   head -5 .claude/skills/chunk-review/SKILL.md
 
