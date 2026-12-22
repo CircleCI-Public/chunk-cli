@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/skills"
@@ -38,6 +39,11 @@ type Skill struct {
 	Description string
 }
 
+// retired are skills older chunks installed under names no longer bundled.
+// Install removes each from the skills dir of each agent it installs for, and
+// only a copy whose SKILL.md frontmatter names it.
+var retired = []string{"chunk-sidecar-setup"}
+
 // All is the ordered list of bundled skills.
 var All = []Skill{
 	{
@@ -61,8 +67,8 @@ var All = []Skill{
 		Description: `Read and set the asyncValidate* keys in .chunk/config.json, which decide whether the agent waits for validation or is told the answer on its next turn. Use when asked to "stop chunk blocking every turn", "run my tests in the background", "configure background validation", "always validate my migrations", "change the async validate threshold", or why a change blocked instead of being backgrounded.`,
 	},
 	{
-		Name:        "chunk-sidecar-setup",
-		Description: `Interactive onboarding wizard for setting up a chunk sidecar from scratch. Use when asked to "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", or "I've never used a chunk sidecar before". Covers auth, orgID, sidecar creation, writing and testing the repo's .chunk/setup script, then either sending factory users to create a factory environment in the web UI or creating a snapshot and handing off to the dev loop.`,
+		Name:        "chunk-environment-setup",
+		Description: `Interactive wizard for setting up a repo's environment: the .chunk/setup script, tested on a chunk sidecar, then a factory environment. Use when asked to "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "I've never used a chunk sidecar before", "set up a factory environment", "create an environment for this repo", or "environment setup". Covers auth, orgID, sidecar creation, writing and testing .chunk/setup, then creating a factory environment with chunk factory environment create.`,
 	},
 }
 
@@ -134,6 +140,7 @@ type AgentInstallResult struct {
 	Skipped   bool     `json:"skipped"`
 	Installed []string `json:"installed"`
 	Updated   []string `json:"updated"`
+	Removed   []string `json:"removed"`
 	Errors    []string `json:"errors,omitempty"`
 }
 
@@ -197,11 +204,23 @@ func InstallByName(scope Scope, baseDir string, names ...string) []AgentInstallR
 func installForAgent(agent Agent, subset []Skill) AgentInstallResult {
 	if agent.SkipIfAbsent {
 		if _, err := os.Stat(agent.ConfigDir); err != nil {
-			return AgentInstallResult{Agent: agent.Name, Skipped: true, Installed: make([]string, 0), Updated: make([]string, 0)}
+			return AgentInstallResult{Agent: agent.Name, Skipped: true, Installed: make([]string, 0), Updated: make([]string, 0), Removed: make([]string, 0)}
 		}
 	}
 
-	result := AgentInstallResult{Agent: agent.Name, Installed: make([]string, 0), Updated: make([]string, 0)}
+	result := AgentInstallResult{Agent: agent.Name, Installed: make([]string, 0), Updated: make([]string, 0), Removed: make([]string, 0)}
+
+	for _, name := range retired {
+		dir := filepath.Join(agent.SkillsDir, name)
+		if !wroteByChunk(filepath.Join(dir, "SKILL.md"), name) {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("remove %s: %v", dir, err))
+			continue
+		}
+		result.Removed = append(result.Removed, name)
+	}
 
 	for _, s := range subset {
 		state := SkillState(agent.SkillsDir, s)
@@ -232,6 +251,28 @@ func installForAgent(agent Agent, subset []Skill) AgentInstallResult {
 		}
 	}
 	return result
+}
+
+// wroteByChunk reports whether the SKILL.md at path has a frontmatter line
+// `name: <name>`.
+func wroteByChunk(path, name string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return false
+	}
+	for _, line := range lines[1:] {
+		if strings.TrimSpace(line) == "---" {
+			return false
+		}
+		if strings.TrimSpace(line) == "name: "+name {
+			return true
+		}
+	}
+	return false
 }
 
 // AgentSkillStatus describes the state of a single skill for an agent.

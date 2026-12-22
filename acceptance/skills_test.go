@@ -19,7 +19,7 @@ var skillNames = []string{
 	"chunk-review",
 	"chunk-testing-gaps",
 	"chunk-sidecar",
-	"chunk-sidecar-setup",
+	"chunk-environment-setup",
 	"debug-ci-failures",
 }
 
@@ -46,10 +46,10 @@ func TestSkillsInstall(t *testing.T) {
 		assert.Assert(t, info.Size() > 0, "expected skill %s to be non-empty", name)
 	}
 
-	content, err := os.ReadFile(filepath.Join(claudeDir, "skills", "chunk-sidecar-setup", "SKILL.md"))
+	content, err := os.ReadFile(filepath.Join(claudeDir, "skills", "chunk-environment-setup", "SKILL.md"))
 	assert.NilError(t, err)
 	assert.Check(t, strings.HasPrefix(string(content), "---\n"), "frontmatter")
-	for _, s := range []string{"first time sidecar", "set up chunk sidecar", "Bash(chunk sidecar:*)"} {
+	for _, s := range []string{"first time sidecar", "set up chunk sidecar", "set up a factory environment", "Bash(chunk sidecar:*)", "Bash(chunk factory environment:*)"} {
 		assert.Check(t, cmp.Contains(string(content), s), "frontmatter missing %q", s)
 	}
 }
@@ -106,7 +106,7 @@ func TestSkillsList(t *testing.T) {
 		"expected 'debug-ci-failures' in output, got: %s", combined)
 	assert.Assert(t, strings.Contains(combined, "chunk-sidecar"),
 		"expected 'chunk-sidecar' in output, got: %s", combined)
-	assert.Check(t, cmp.Contains(combined, "chunk-sidecar-setup"))
+	assert.Check(t, cmp.Contains(combined, "chunk-environment-setup"))
 	// Should show per-agent status.
 	assert.Assert(t, strings.Contains(combined, "claude:"),
 		"expected per-agent status for claude, got: %s", combined)
@@ -650,4 +650,43 @@ func TestSkillsInstallUserScopeNeedsAgentFlag(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An install over an older chunk's skills removes the renamed setup skill, so
+// the old and the new do not both answer "set up chunk sidecar".
+func TestSkillsInstallRemovesTheRenamedSetupSkill(t *testing.T) {
+	env := testenv.NewTestEnv(t)
+	old := filepath.Join(env.HomeDir, ".claude", "skills", "chunk-sidecar-setup")
+	err := os.MkdirAll(old, 0o755)
+	assert.NilError(t, err)
+	err = os.WriteFile(filepath.Join(old, "SKILL.md"), []byte("---\nname: chunk-sidecar-setup\ndescription: old\n---\n"), 0o644)
+	assert.NilError(t, err)
+
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
+
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stdout, "claude: removed chunk-sidecar-setup"))
+	_, err = os.Stat(old)
+	assert.Check(t, os.IsNotExist(err))
+}
+
+// An agent whose only change is a removal does not say everything is up to date.
+func TestSkillsInstallReportsRemovalOnly(t *testing.T) {
+	env := testenv.NewTestEnv(t)
+	err := os.MkdirAll(filepath.Join(env.HomeDir, ".claude"), 0o755)
+	assert.NilError(t, err)
+	first := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
+	assert.Equal(t, first.ExitCode, 0, "stderr: %s", first.Stderr)
+
+	old := filepath.Join(env.HomeDir, ".claude", "skills", "chunk-sidecar-setup")
+	err = os.MkdirAll(old, 0o755)
+	assert.NilError(t, err)
+	err = os.WriteFile(filepath.Join(old, "SKILL.md"), []byte("---\nname: chunk-sidecar-setup\n---\n"), 0o644)
+	assert.NilError(t, err)
+
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
+
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stdout, "claude: removed chunk-sidecar-setup"))
+	assert.Check(t, !strings.Contains(result.Stdout, "claude: all skills up to date"), "stdout: %s", result.Stdout)
 }

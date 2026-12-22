@@ -158,7 +158,7 @@ func factoryPlanClient() (*circleci.Client, error) {
 	}
 	client, err := authprompt.ResolveCircleCIClient(rc, nil)
 	if errors.Is(err, authprompt.ErrNeedsAuth) {
-		return nil, newUserError("CircleCI authentication is required to plan with the factory.").
+		return nil, newUserError("CircleCI authentication is required to use factory.").
 			withCode("auth.circleci_token_required").
 			withSuggestion(suggestionCircleCIAuth).
 			withExitCode(ExitAuthError).

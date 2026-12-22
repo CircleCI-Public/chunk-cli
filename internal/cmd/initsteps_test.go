@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/internal/iostream"
@@ -95,21 +96,39 @@ func TestInstallSkillsUsesProjectScope(t *testing.T) {
 	assert.Assert(t, os.IsNotExist(err), "skill must not be installed under $HOME")
 }
 
-// TestInstallSkillsInstallsSidecarSetup verifies the onboarding wizard ships
+// TestInstallSkillsInstallsEnvironmentSetup verifies the onboarding wizard ships
 // alongside chunk-sidecar. Without it, chunk-sidecar's first-time setup path
 // routes to a skill that is not installed.
-func TestInstallSkillsInstallsSidecarSetup(t *testing.T) {
+func TestInstallSkillsInstallsEnvironmentSetup(t *testing.T) {
 	workDir := t.TempDir()
 	t.Setenv(config.EnvHome, t.TempDir())
 
 	status, _ := recordStatus()
 	installSkills(workDir, status)
 
-	for _, name := range []string{"chunk-sidecar", "chunk-sidecar-setup"} {
+	for _, name := range []string{"chunk-sidecar", "chunk-environment-setup"} {
 		skillPath := filepath.Join(workDir, ".claude", "skills", name, "SKILL.md")
 		_, err := os.Stat(skillPath)
 		assert.NilError(t, err, "expected skill installed at %s", skillPath)
 	}
+}
+
+// A project that has the setup skill under its old name loses it on init.
+func TestInstallSkillsRemovesTheRenamedSetupSkill(t *testing.T) {
+	workDir := t.TempDir()
+	t.Setenv(config.EnvHome, t.TempDir())
+	old := filepath.Join(workDir, ".claude", "skills", "chunk-sidecar-setup")
+	err := os.MkdirAll(old, 0o755)
+	assert.NilError(t, err)
+	err = os.WriteFile(filepath.Join(old, "SKILL.md"), []byte("---\nname: chunk-sidecar-setup\ndescription: old\n---\n"), 0o644)
+	assert.NilError(t, err)
+
+	status, out := recordStatus()
+	installSkills(workDir, status)
+
+	assert.Check(t, cmp.Contains(out.String(), "Removed chunk-sidecar-setup skill for claude"))
+	_, err = os.Stat(old)
+	assert.Check(t, os.IsNotExist(err))
 }
 
 // Notes print flush left when there is no source line for them to sit under.

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/skills"
 	embeddedSkills "github.com/CircleCI-Public/chunk-cli/skills"
@@ -184,7 +185,115 @@ func TestInstallIdempotent(t *testing.T) {
 	results2 := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	assert.Equal(t, len(results2[0].Installed), 0, "should have no new installs")
 	assert.Equal(t, len(results2[0].Updated), 0, "should have no updates")
+	assert.Equal(t, len(results2[0].Removed), 0, "should have no removals")
 }
+
+const oldSetupName = "chunk-sidecar-setup"
+
+func TestInstallRemovesRetired(t *testing.T) {
+	tests := []struct {
+		name        string
+		skillMD     *string // nil: no dir
+		noSkillMD   bool    // dir without SKILL.md
+		noClaude    bool    // agent config dir absent
+		readOnly    bool
+		wantRemoved bool
+		wantErr     bool
+		wantLeft    bool // old dir still present
+	}{
+		{
+			name:        "chunk's copy is removed",
+			skillMD:     ptr("---\nname: chunk-sidecar-setup\ndescription: old\n---\nbody\n"),
+			wantRemoved: true,
+		},
+		{
+			name:     "another name is left",
+			skillMD:  ptr("---\nname: something-else\n---\n"),
+			wantLeft: true,
+		},
+		{
+			name:      "no SKILL.md is left",
+			noSkillMD: true,
+			wantLeft:  true,
+		},
+		{
+			name: "no dir reports nothing",
+		},
+		{
+			name:     "absent agent is untouched",
+			skillMD:  ptr("---\nname: chunk-sidecar-setup\n---\n"),
+			noClaude: true,
+			wantLeft: true,
+		},
+		{
+			name:     "removal failure is an error",
+			skillMD:  ptr("---\nname: chunk-sidecar-setup\n---\n"),
+			readOnly: true,
+			wantErr:  true,
+			wantLeft: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.readOnly && os.Geteuid() == 0 {
+				t.Skip("root ignores directory permissions")
+			}
+			home := t.TempDir()
+			claude := filepath.Join(home, ".claude")
+			skillsDir := filepath.Join(claude, "skills")
+			err := os.MkdirAll(skillsDir, 0o755)
+			assert.NilError(t, err)
+			// Bring every bundled skill current first, so only the removal is left to do.
+			skills.Install(skills.ScopeUser, home, []string{"claude"})
+			old := filepath.Join(skillsDir, oldSetupName)
+			switch {
+			case tt.skillMD != nil:
+				err = os.MkdirAll(old, 0o755)
+				assert.NilError(t, err)
+				err = os.WriteFile(filepath.Join(old, "SKILL.md"), []byte(*tt.skillMD), 0o644)
+				assert.NilError(t, err)
+			case tt.noSkillMD:
+				err = os.MkdirAll(old, 0o755)
+				assert.NilError(t, err)
+			}
+			if tt.noClaude {
+				// An absent agent: move its config dir away so it is skipped.
+				moved := filepath.Join(t.TempDir(), "claude")
+				err = os.Rename(claude, moved)
+				assert.NilError(t, err)
+				t.Cleanup(func() { _ = os.Rename(moved, claude) })
+			}
+			if tt.readOnly {
+				err = os.Chmod(skillsDir, 0o555)
+				assert.NilError(t, err)
+				t.Cleanup(func() { _ = os.Chmod(skillsDir, 0o755) })
+			}
+
+			results := skills.Install(skills.ScopeUser, home, []string{"claude"})
+
+			r := results[0]
+			assert.Check(t, cmp.Equal(r.Agent, "claude"))
+			assert.Check(t, cmp.Equal(r.Skipped, tt.noClaude))
+			assert.Check(t, cmp.Len(r.Installed, 0))
+			assert.Check(t, cmp.Len(r.Updated, 0))
+			if tt.wantRemoved {
+				assert.Check(t, cmp.DeepEqual(r.Removed, []string{oldSetupName}))
+			} else {
+				assert.Check(t, cmp.Len(r.Removed, 0))
+			}
+			assert.Check(t, cmp.Equal(len(r.Errors) > 0, tt.wantErr), "errors: %v", r.Errors)
+			if tt.noClaude {
+				_, err = os.Stat(old)
+				assert.Check(t, os.IsNotExist(err), "claude dir was moved away")
+				return
+			}
+			_, err = os.Stat(old)
+			assert.Check(t, cmp.Equal(err == nil, tt.wantLeft), "old dir present: %v", err)
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
 
 func TestInstallDetectsOutdated(t *testing.T) {
 	home := t.TempDir()

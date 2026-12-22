@@ -203,14 +203,14 @@ After installing, your agent gains these skills:
 | Skill | Trigger | What it does |
 |---|---|---|
 | `chunk-sidecar` | "validate on the sidecar" / "sidecar dev loop" | Syncs and validates changes on a sidecar |
-| `chunk-sidecar-setup` | "set up chunk sidecar" / "walk me through sidecar setup" | Interactive first-time onboarding: auth, orgID, create, write and test `.chunk/setup`, then snapshot (or, for factory users, point them at the web UI to create a factory environment) |
+| `chunk-environment-setup` | "set up chunk sidecar" / "set up a factory environment" | Interactive first-time onboarding: auth, orgID, create a sidecar on factory's session image, write and test `.chunk/setup`, run the build and tests on it, then commit it and create a factory environment |
 | `chunk-testing-gaps` | "find testing gaps" / "mutation test" | Runs mutation testing on a temporary sidecar pool to find undertested code |
 | `debug-ci-failures` | "debug CI" / "why is CI failing" | Analyzes CircleCI build failures and flaky tests |
 | `chunk-review` | "review my changes" / "chunk review" | Applies your team's review standards to the current diff |
 
 See [docs/SKILLS.md](SKILLS.md) for full details on each skill.
 
-**Shortcut:** rather than doing Steps 3–4 by hand, say "set up chunk sidecar" and the `chunk-sidecar-setup` wizard walks through auth, orgID, creation, writing `.chunk/setup`, and snapshotting, then hands off to `chunk-sidecar` for the dev loop. If you use factory, it writes and commits `.chunk/setup` and points you at the CircleCI web UI to create an environment.
+**Shortcut:** rather than doing Steps 3–4 by hand, say "set up chunk sidecar" and the `chunk-environment-setup` wizard walks through auth, orgID, creating a sidecar on factory's session image, writing and testing `.chunk/setup`, and running the build and tests on it, then commits it and creates the factory environment with `chunk factory environment create`. Use `chunk-sidecar` for the dev loop afterwards.
 
 ---
 

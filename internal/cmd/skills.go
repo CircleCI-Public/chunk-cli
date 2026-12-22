@@ -75,7 +75,7 @@ func newSkillInstallCmd() *cobra.Command {
 					io.ErrPrintln(ui.Warning(r.Agent + ": error: " + msg))
 					installErr = fmt.Errorf("one or more skills failed to install")
 				}
-				if len(r.Installed) == 0 && len(r.Updated) == 0 && len(r.Errors) == 0 {
+				if len(r.Installed) == 0 && len(r.Updated) == 0 && len(r.Removed) == 0 && len(r.Errors) == 0 {
 					io.Println(r.Agent + ": " + ui.Green("all skills up to date"))
 					continue
 				}
@@ -84,6 +84,9 @@ func newSkillInstallCmd() *cobra.Command {
 				}
 				for _, name := range r.Updated {
 					io.Println(r.Agent + ": " + ui.Yellow("updated "+name))
+				}
+				for _, name := range r.Removed {
+					io.Println(r.Agent + ": " + ui.Dim("removed "+name))
 				}
 			}
 			return installErr

@@ -16,5 +16,6 @@ func newFactoryCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newFactoryPlanCmd())
 	cmd.AddCommand(newFactoryBootstrapCmd())
+	cmd.AddCommand(newFactoryEnvironmentCmd())
 	return cmd
 }
