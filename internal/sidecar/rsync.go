@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -123,17 +124,35 @@ func rsyncTo(ctx context.Context, client *circleci.Client,
 		return "", err
 	}
 
-	if result, err := ExecOverSSH(ctx, sess, "mkdir -p "+ShellEscape(repoPath), nil, nil); err != nil {
+	// The script is looked for from an absolute path, or no git root is found
+	// above a relative one. The files are still picked by cwd as given: knowing
+	// the root would change which ones are left out.
+	setupDir, err := filepath.Abs(cwd)
+	if err != nil {
+		return "", fmt.Errorf("rsync: %w", err)
+	}
+	setupRoot, _ := findGitRootFrom(setupDir)
+	hasScript, rec := chunkSetupFor(ctx, sidecarID, repoPath, setupDir, setupRoot, status) // gives the warnings
+	preSync := "sh -c " + ShellEscape(preSyncCommand(repoPath, hasScript, rec))
+	result, err := ExecOverSSH(ctx, sess, preSync, nil, nil)
+	if err != nil {
 		return "", fmt.Errorf("rsync: mkdir: %w", err)
 	} else if result.ExitCode != 0 {
 		return "", fmt.Errorf("rsync: mkdir %s: %s", repoPath, result.Stderr)
 	}
+	var sidecarIgnored []string
+	if hasScript {
+		sidecarIgnored = splitZ(result.Stdout)
+	}
 
-	flags, cleanup, err := syncFilterFlags(ctx, cwd, gitRoot)
+	flags, keptAll, cleanup, err := syncFilterFlags(ctx, cwd, gitRoot, sidecarIgnored)
 	if err != nil {
 		return "", err
 	}
 	defer cleanup()
+	if !keptAll {
+		rec = "" // the sync may delete what the script installed
+	}
 	if isWorktree {
 		// Exclude the .git pointer file: rsync --delete does not remove excluded
 		// destination files, so a stale pointer from a previous run stays on the
@@ -148,6 +167,12 @@ func rsyncTo(ctx context.Context, client *circleci.Client,
 	if isWorktree {
 		if err := initWorktreeGitRepo(ctx, sess, repoPath, worktreeOriginURL); err != nil {
 			return "", fmt.Errorf("rsync: %w", err)
+		}
+	}
+
+	if hasScript {
+		if err := runChunkSetup(ctx, client, sidecarID, repoPath, rec, status); err != nil {
+			return "", fmt.Errorf("run .chunk/setup: %w", err)
 		}
 	}
 
@@ -222,21 +247,6 @@ func ignoredPaths(ctx context.Context, sess *Session, repoPath string) ([]string
 		return nil, fmt.Errorf("rsync pull: list ignored files: exit %d: %s", result.ExitCode, result.Stderr)
 	}
 	return anchoredPaths(splitZ(result.Stdout)), nil
-}
-
-// localExcludeFile writes the paths git ignores under cwd, including inside
-// submodules and nested repos, to an exclude file for a sync to the sidecar,
-// and returns its path. Git answers rather than rsync reading .gitignore:
-// rsync reads a "!" negation as one more exclude, macOS's openrsync drops a
-// last line with no newline, and rsync never reads .git/info/exclude or the
-// global excludes file. Excluded paths are also kept on the sidecar, so what
-// it builds there, such as its own .venv, survives the next sync.
-func localExcludeFile(ctx context.Context, cwd string) (string, error) {
-	paths, err := gitIgnoredPaths(ctx, cwd)
-	if err != nil {
-		return "", fmt.Errorf("rsync: %w", err)
-	}
-	return writeExcludeFile(anchoredPaths(paths))
 }
 
 // gitIgnoredPaths lists what git ignores under dir, then does the same in
@@ -385,18 +395,52 @@ func mirrorFlags() []string {
 	return []string{"--archive", "--delete"}
 }
 
-// syncFilterFlags are the rsync flags for a sync of cwd. cleanup removes the
+// keepSidecarIgnored picks, from the paths git ignores on the sidecar, the ones
+// a sync has to exclude to keep: those that are not in the local tree at cwd.
+// One that is there is synced, or is in local, the paths git ignores here, and
+// so excluded already. keptAll is false when the sync goes into a directory
+// that git ignores as a whole on the sidecar but not here, such as one holding a
+// tracked file: what only the sidecar has in there is deleted.
+func keepSidecarIgnored(cwd string, local, sidecar []string) (keep []string, keptAll bool) {
+	keptAll = true
+	for _, p := range sidecar {
+		if _, err := os.Lstat(filepath.Join(cwd, filepath.FromSlash(p))); err != nil {
+			keep = append(keep, p)
+			continue
+		}
+		if strings.HasSuffix(p, "/") && !slices.ContainsFunc(local, func(l string) bool {
+			return l == p || strings.HasSuffix(l, "/") && strings.HasPrefix(p, l)
+		}) {
+			keptAll = false
+		}
+	}
+	return keep, keptAll
+}
+
+// syncFilterFlags are the rsync flags for a sync of cwd. In a git repo they
+// exclude the paths git ignores under cwd, including inside submodules and
+// nested repos. Git answers rather than rsync reading .gitignore: rsync reads a
+// "!" negation as one more exclude, macOS's openrsync drops a last line with no
+// newline, and rsync never reads .git/info/exclude or the global excludes file.
+// Excluded paths are also kept on the sidecar, so what it builds there, such as
+// its own .venv, survives the next sync. sidecarIgnored are paths to keep there
+// too; keptAll is false when the sync may delete under one. cleanup removes the
 // exclude file and is never nil.
-func syncFilterFlags(ctx context.Context, cwd, gitRoot string) (flags []string, cleanup func(), err error) {
+func syncFilterFlags(ctx context.Context, cwd, gitRoot string, sidecarIgnored []string) (flags []string, keptAll bool, cleanup func(), err error) {
 	flags = mirrorFlags()
 	if gitRoot == "" {
-		return append(flags, gitignoreFilter), func() {}, nil
+		return append(flags, gitignoreFilter), len(sidecarIgnored) == 0, func() {}, nil
 	}
-	excludeFile, err := localExcludeFile(ctx, cwd)
+	paths, err := gitIgnoredPaths(ctx, cwd)
 	if err != nil {
-		return nil, nil, err
+		return nil, false, nil, fmt.Errorf("rsync: %w", err)
 	}
-	return append(flags, "--exclude-from="+excludeFile), func() { _ = os.Remove(excludeFile) }, nil
+	keep, keptAll := keepSidecarIgnored(cwd, paths, sidecarIgnored)
+	excludeFile, err := writeExcludeFile(anchoredPaths(append(paths, keep...)))
+	if err != nil {
+		return nil, false, nil, err
+	}
+	return append(flags, "--exclude-from="+excludeFile), keptAll, func() { _ = os.Remove(excludeFile) }, nil
 }
 
 // remotePath addresses path on the sidecar for rsync. The host is always the

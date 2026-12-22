@@ -232,6 +232,9 @@ func printMutationResults(cmd *cobra.Command, results []mutate.Result) int {
 const baselineDetailBytes = 4 << 10
 
 func mutationScheduleError(err error, testCmd string) error {
+	if setupErr := chunkSetupUserError(err); setupErr != nil {
+		return setupErr
+	}
 	var baselineErr *mutate.BaselineError
 	if !errors.As(err, &baselineErr) {
 		return fmt.Errorf("run: %w", err)

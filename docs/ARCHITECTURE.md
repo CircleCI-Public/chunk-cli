@@ -577,6 +577,21 @@ GET  /validate/collect?root=<path>                 → {tasks}
 `chunk validate`, `chunk review` and `chunk mutate`. All of them funnel into
 `rsyncTo`.
 
+**`rsyncTo` also runs the project's `.chunk/setup`** (`chunksetup.go`), last, so
+that every sidecar that joins a pool has run it; clones get its results from the
+seed's snapshot. A script that fails is a failed sync (`*ChunkSetupError`), and
+the pool never hands out a sidecar whose sync failed. Do not add a way to put
+files on a sidecar that skips it.
+
+"Already ran" is a line in `~/.local/state/chunk/setup-done` on the sidecar: its
+ID, a digest of the script, lockfiles and version pins, and the workspace. It is
+outside the workspace, where rsync would delete it, and names the sidecar, so
+one carried in a snapshot does not count. The command before each sync deletes a
+line that does not match, and lists what git ignores in the workspace; the sync
+keeps those paths, or the line would claim an install that `--delete` removed.
+When that cannot be ensured (a nested repo, no `.git` in the workspace), the
+script runs on every sync.
+
 The git-bundle strategy and the checkout/patch strategy are gone. #539 removed
 them, #564 (pool primitives) brought bundle sync back by accident because the
 pool branch predated #539, and the pool was moved to rsync afterwards. Do not add

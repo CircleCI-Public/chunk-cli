@@ -105,7 +105,8 @@ type FakeCircleCI struct {
 	// ExecRunsLocally makes the exec route run each submitted command with
 	// the real program on this machine, and answer with its real output and
 	// exit code, instead of a canned ExecResponse. Paths on the "sidecar" are
-	// then local paths, as with SSHServer.RunLocally. The route answers only
+	// then local paths, as with SSHServer.RunLocally. Each command sees the
+	// sidecar's ID in FAKE_SIDECAR_ID. The route answers only
 	// when the command has ended, and stops the command if the client gives
 	// up first. Set it before the first request.
 	ExecRunsLocally bool
@@ -593,7 +594,7 @@ func (f *FakeCircleCI) runExecLocally(c *gin.Context) *ExecResponse {
 
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(c.Request.Context(), req.Command, req.Args...)
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), "FAKE_SIDECAR_ID="+c.Param("id"))
 	for k, v := range req.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}

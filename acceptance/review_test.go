@@ -89,6 +89,24 @@ func setupReviewProjectWithSSH(t *testing.T, resp *fakes.ExecResponse, prompts .
 	return env, cci, sshSrv, workDir
 }
 
+// A review does not run on a sidecar whose .chunk/setup failed.
+func TestReviewStopsWhenChunkSetupFails(t *testing.T) {
+	env, cci, workDir := setupReviewProject(t, &fakes.ExecResponse{CommandID: "cmd-1", Stdout: "running\n", ExitCode: 1}, "api")
+	err := os.MkdirAll(filepath.Join(workDir, ".chunk"), 0o755)
+	assert.NilError(t, err)
+	err = os.WriteFile(filepath.Join(workDir, ".chunk", "setup"), []byte("exit 1\n"), 0o755)
+	assert.NilError(t, err)
+
+	result := binary.RunCLI(t, []string{"review"}, env, workDir)
+
+	assert.Check(t, cmp.Equal(result.ExitCode, 1), "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stderr, "Error: .chunk/setup failed on sidecar sidecar-new-1 (exit status 1)."))
+	assert.Check(t, cmp.Contains(result.Stderr, "Fix .chunk/setup and run again"))
+	for _, r := range cci.Recorder.AllRequests() {
+		assert.Check(t, !strings.Contains(string(r.Body), "--output-format"), "a review ran: %s", r.Body)
+	}
+}
+
 func TestReviewRunsEachPromptOnPool(t *testing.T) {
 	env, cci, workDir := setupReviewProject(t,
 		&fakes.ExecResponse{CommandID: "cmd-1", Stdout: "No issues found.\n", Stderr: "progress noise\n"},

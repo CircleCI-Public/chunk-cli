@@ -136,7 +136,7 @@ chunk
 │   │   --sidecar-id <id>           # Sidecar ID (defaults to active sidecar)
 │   │   --org-id <id>               # Organization ID (used when creating a new sidecar)
 │   │   --name <name>               # Sidecar name (used when creating a new sidecar)
-│   │   --skip-sync                 # Skip syncing files to the sidecar
+│   │   --skip-sync                 # Skip syncing files to the sidecar, and running .chunk/setup
 │   │   --force                     # Re-detect environment even if cached
 │   │   -e / --env KEY=VALUE        # Set env var in remote sidecar session (repeatable)
 │   │   --env-file <path>           # Env file to load (default: .env.local; pass a path to override)
@@ -592,7 +592,7 @@ chunk
   `cimg-base`, since factory's agents run as Claude Code on sidecars made
   from the snapshot. `--image` may name any
   image instead; bootstrap does not check it for Claude Code. It syncs the
-  project to `/home/user/<repo>`, runs the environment's setup steps, then
+  project to `/home/user/<repo>`, which runs its `.chunk/setup`, then runs the environment's setup steps, then
   snapshots the sidecar as `<repo>-<YYYY-MM-DD>-<HHMMSS>` (`--snapshot-name`
   picks another; a name the org already has is explained rather than left as a
   bare 409, and is looked for before the sidecar is made), records the
@@ -696,8 +696,32 @@ chunk
   CircleCI — tokens are prompted inline only when a command actually needs them.
 - `sidecar sync` mirrors the working tree to the sidecar with rsync, leaving
   out whatever git ignores and keeping ignored files already on the sidecar
-  (such as a venv it built). The branch does not need to be pushed to GitHub. Pooled
-  `validate` and `review` use the same mechanism.
+  that this checkout has too (such as a venv it built). The branch does not
+  need to be pushed to GitHub. Pooled `validate` and `review` use the same
+  mechanism.
+- **Every sync runs the synced directory's `.chunk/setup`** on the sidecar, as
+  a factory session does: `bash .chunk/setup` from the workspace, stopped after
+  15 minutes, with no environment variables from chunk. It runs when that
+  sidecar has not run it yet, or when the script, a lockfile or a version pin
+  changed. In such a repo a sync keeps what git ignores on the sidecar, so
+  what the script installed normally survives, and so do leftovers such as an
+  old `dist/`.
+  - Where a sync cannot keep all of it, the script runs again on that sync:
+    when git ignores a directory on the sidecar but your checkout has files in
+    it that git does not ignore (such as a tracked file in an ignored `bin/`),
+    when the project holds a submodule or another nested git repo, and when the
+    workspace has no `.git` (a subdirectory, or a project outside git).
+  - **If it fails, the sync fails**, and that sidecar is given no command. The
+    run goes on with the other sidecars and fails when none is left; `review`
+    stops on any. The end of the script's output is printed, and all of it is in
+    `~/.local/state/chunk/setup.log` on the sidecar. The next sync tries again.
+  - To get past it, fix the script, or run `validate --local`. `sidecar exec`
+    and `sidecar ssh` do not sync, so they still reach the machine.
+  - `sidecar create`, `exec` and `ssh` do not run it. The next sync does.
+  - It is not run, with a warning, when git ignores it, or when only the git
+    root has it and a subdirectory is synced. Runs from such a subdirectory
+    share the root's sidecars, so they can get a mix of prepared and unprepared
+    ones: give the subdirectory its own `.chunk/setup`, or run from the root.
 - **Sidecar commands refuse a missing, extra or empty argument** with exit code
   2. `sidecar exec` and `sidecar ssh` pass theirs to the remote command.
 - **An empty `--sidecar-id` is refused** with exit code 2 by every sidecar

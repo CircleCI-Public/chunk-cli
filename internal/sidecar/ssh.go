@@ -198,6 +198,9 @@ func setSessionEnv(sess *ssh.Session, vars map[string]string) error {
 }
 
 // ExecOverSSH connects to the sidecar via SSH-over-TLS and executes a command.
+// The sidecar runs no shell: it splits command into words, honouring quotes, and
+// runs the first. Pass a command with shell syntax, such as && or >, as
+// "sh -c " + ShellEscape(command).
 func ExecOverSSH(ctx context.Context, session *Session, command string, stdin io.Reader, envVars map[string]string) (_ *ExecResult, err error) {
 	client, err := dialSSH(ctx, session)
 	if err != nil {

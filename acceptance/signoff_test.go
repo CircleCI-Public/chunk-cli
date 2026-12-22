@@ -190,6 +190,23 @@ func TestSignoff(t *testing.T) {
 		}
 	})
 
+	t.Run("a failing .chunk/setup posts nothing", func(t *testing.T) {
+		t.Parallel()
+		p := newSignoffProject(t)
+		err := os.WriteFile(filepath.Join(p.workDir, ".chunk", "setup"), []byte("exit 1\n"), 0o755)
+		assert.NilError(t, err)
+		signoffGit(t, p.workDir, nil, "add", "-A")
+		signoffGit(t, p.workDir, nil, "commit", "-m", "add .chunk/setup")
+
+		result := p.signoff(t)
+
+		assert.Check(t, cmp.Equal(result.ExitCode, 1), "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+		assert.Check(t, cmp.Contains(result.Stderr, "Error: .chunk/setup failed on sidecar sidecar-new-1 (exit status 1)."))
+		assert.Check(t, cmp.Contains(result.Stderr, "Fix .chunk/setup and run again"))
+		checkRuns := p.cci.CheckRuns()
+		assert.Check(t, cmp.Len(checkRuns, 0))
+	})
+
 	t.Run("keys on the working tree's content", func(t *testing.T) {
 		t.Parallel()
 		p := newSignoffProject(t)

@@ -372,7 +372,7 @@ func runValidateCmdE(cmd *cobra.Command, args []string, opts *validateOpts) erro
 			statusFn(iostream.LevelWarn, fmt.Sprintf("could not save active sidecar: %v", err))
 		}
 	}
-	return finishValidate(execErr, start, result, recorder, statusFn, notifyFunc(rc.Notifications))
+	return finishValidate(loneChunkSetupError(execErr), start, result, recorder, statusFn, notifyFunc(rc.Notifications))
 }
 
 func planValidationExecution(cfg *config.ProjectConfig, opts *validateOpts, name string) validate.Plan {
@@ -510,6 +510,9 @@ func prepareValidationTarget(
 			if unavailable := namedSidecarError(named, err); unavailable != nil {
 				return nil, unavailable
 			}
+		}
+		if setupErr := chunkSetupUserError(err); setupErr != nil {
+			return nil, setupErr
 		}
 		return nil, fmt.Errorf("acquire validation sidecar: %w", err)
 	}
@@ -1286,7 +1289,9 @@ func runParallelCommand(
 	if err != nil {
 		// A missing SSH key or a bad token becomes a user error.
 		line := ""
-		if sshErr := sshSessionError(err); sshErr != nil {
+		if setupErr := chunkSetupUserError(err); setupErr != nil {
+			err, line = setupErr, cmd.Name+": "+setupErr.Error()
+		} else if sshErr := sshSessionError(err); sshErr != nil {
 			err, line = sshErr, cmd.Name+": "+sshErr.Error()
 		} else if authErr := notAuthorized("create sidecars", settings.tokenSource, err); authErr != nil {
 			err, line = authErr, cmd.Name+": "+authErr.Error()
@@ -1717,6 +1722,9 @@ func setupValidatePool(ctx context.Context, client *circleci.Client, opts *valid
 	poolOpts.RepoPath = validationRepoPath(opts.workdir, active)
 	pool, err := sidecar.NewPool(ctx, client, poolOpts, statusFn)
 	if err != nil {
+		if setupErr := chunkSetupUserError(err); setupErr != nil {
+			return nil, setupErr
+		}
 		if sshErr := sshSessionError(err); sshErr != nil {
 			return nil, sshErr
 		}

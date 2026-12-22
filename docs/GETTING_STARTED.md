@@ -163,7 +163,7 @@ chunk sidecar use <id>
 chunk validate --list               # tags each command [local|remote, role]
 
 # Dev loop: sync then validate
-chunk sidecar sync           # push local changes to sidecar
+chunk sidecar sync           # push local changes to sidecar, and run .chunk/setup when due
 chunk validate               # commands run remotely unless configured local
 chunk validate --local       # force every command to run locally
 
@@ -220,7 +220,9 @@ The sections below cover the sidecar workflow in more detail. Skip them until yo
 
 ### Syncing
 
-`chunk sidecar sync` mirrors your working tree to the sidecar with rsync over an SSH tunnel, skipping whatever git ignores. Ignored files already on the sidecar, such as a `.venv` it built, are kept between syncs. Uncommitted changes are included and later syncs transfer only what changed. The branch does not need to be pushed to GitHub.
+`chunk sidecar sync` mirrors your working tree to the sidecar with rsync over an SSH tunnel, skipping whatever git ignores. Ignored files already on the sidecar, such as a `.venv` it built, are kept between syncs when your checkout has them too, or when the project has a `.chunk/setup`. Uncommitted changes are included and later syncs transfer only what changed. The branch does not need to be pushed to GitHub.
+
+If the project has a `.chunk/setup`, the sync then runs it on the sidecar, the first time and whenever it, a lockfile or a version pin changes. The first run can take minutes. If it fails, the sync fails and shows the end of its output; fix the script and sync again.
 
 ```bash
 chunk sidecar sync

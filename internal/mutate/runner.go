@@ -19,7 +19,7 @@ const cleanupTimeout = 30 * time.Second
 
 // replaceTimeout bounds provisioning and fully syncing a replacement for an
 // unusable worker, which takes far longer than a cleanup command.
-const replaceTimeout = 10 * time.Minute
+const replaceTimeout = 30 * time.Minute
 
 // maxOutputBytes bounds the amount of test output retained per mutation.
 // The mutate runner may execute many tests concurrently, so this needs to stay

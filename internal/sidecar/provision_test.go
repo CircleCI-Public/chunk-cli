@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/envbuilder"
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
@@ -18,6 +19,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/envspec"
 	"github.com/CircleCI-Public/chunk-cli/internal/iostream"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakes"
+	"github.com/CircleCI-Public/chunk-cli/internal/testing/gitrepo"
 )
 
 func newProvisionClient(t *testing.T, cci *fakes.FakeCircleCI) *circleci.Client {
@@ -95,6 +97,69 @@ func TestProvisionSkipsTheTestStep(t *testing.T) {
 	assert.Equal(t, len(cmds), 1, "got: %v", cmds)
 	assert.Assert(t, strings.Contains(cmds[0], "npm install"), "got: %s", cmds[0])
 	assert.Assert(t, !strings.Contains(cmds[0], "npm test"), "got: %s", cmds[0])
+}
+
+// A sync would run .chunk/setup, or say why not, so skipping it says so too.
+func TestProvisionSkipSyncWarnsAboutChunkSetup(t *testing.T) {
+	const want = ".chunk/setup was not run because of --skip-sync."
+	tests := []struct {
+		name  string
+		files map[string]string
+		dir   string // under the repo's root
+		warns int
+	}{
+		{
+			name:  "the repo has the script",
+			files: map[string]string{".chunk/setup": "true\n"},
+			dir:   "",
+			warns: 1,
+		},
+		{
+			name:  "only the git root has it, and a subdirectory is synced",
+			files: map[string]string{".chunk/setup": "true\n", "web/index.html": "x\n"},
+			dir:   "web",
+			warns: 1,
+		},
+		{
+			name:  "the repo has no script",
+			files: map[string]string{"main.go": "package main\n"},
+			dir:   "",
+			warns: 0,
+		},
+		{
+			name:  "the repo ignores its script",
+			files: map[string]string{".chunk/setup": "true\n", ".gitignore": ".chunk/setup\n"},
+			dir:   "",
+			warns: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv(config.EnvHome, t.TempDir())
+			t.Setenv(config.EnvXDGDataHome, t.TempDir())
+			root := gitrepo.SetupGitRepo(t, "my-org", "my-repo")
+			writeTree(t, root, tt.files)
+
+			sshSrv := fakes.NewSSHServerAcceptingAnyKey(t)
+			sshSrv.SetResult("", 0)
+			cci := fakes.NewFakeCircleCI()
+			cci.AddKeyURL = sshSrv.Addr()
+
+			var warned int
+			opts := provisionOptions(t, newProvisionClient(t, cci))
+			opts.Dir = filepath.Join(root, tt.dir)
+			opts.SkipSync = true
+			opts.Status = func(level iostream.Level, msg string) {
+				if level == iostream.LevelWarn && msg == want {
+					warned++
+				}
+			}
+
+			err := Provision(context.Background(), opts, &envbuilder.Environment{})
+			assert.NilError(t, err)
+			assert.Check(t, cmp.Equal(warned, tt.warns))
+		})
+	}
 }
 
 func TestProvisionRunsInTheSavedWorkspaceOnlyForItsSidecar(t *testing.T) {
