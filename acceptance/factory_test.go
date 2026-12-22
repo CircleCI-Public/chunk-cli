@@ -32,7 +32,7 @@ func TestFactoryIsListedAndDocumented(t *testing.T) {
 
 	help := binary.RunCLI(t, []string{"factory", "--help"}, env, env.HomeDir)
 	assert.Equal(t, help.ExitCode, 0, "stderr: %s", help.Stderr)
-	for _, want := range []string{"Plan changes and build them in factory", "plan", "bootstrap"} {
+	for _, want := range []string{"Plan changes and build them in factory", "plan", "bootstrap", "environment"} {
 		assert.Check(t, strings.Contains(help.Stdout, want), "missing %q in stdout: %s", want, help.Stdout)
 	}
 	for _, gone := range []string{"build [", "start", "pull", "eval"} {
@@ -578,4 +578,237 @@ func TestFactoryBootstrapIgnoresTheReviewsDir(t *testing.T) {
 		assert.Check(t, err)
 		assert.Check(t, !strings.Contains(result.Stderr, "Could not read .chunk/reviews"), "stderr: %s", result.Stderr)
 	})
+}
+
+// A factory user in a GitHub repo creates the environment its plans run in.
+// Without --repo, --name or --factory, create uses the origin repo, its name
+// and the only factory of the org.
+func TestFactoryEnvironmentCreateDefaultsToTheRepo(t *testing.T) {
+	env, cci, workDir := setupReviewProject(t, nil)
+	cci.SetFactories(fakes.FactoryFactory{ID: "fac-1", OrgID: "org-aaa", Name: "acme"},
+		fakes.FactoryFactory{ID: "fac-2", OrgID: "org-bbb", Name: "other"})
+
+	result := binary.RunCLI(t, []string{"factory", "environment", "create", "--size", "medium", "--json"}, env, workDir)
+
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	var got map[string]any
+	err := json.Unmarshal([]byte(result.Stdout), &got)
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Equal(got["name"], "test-repo"))
+	assert.Check(t, cmp.Equal(got["factory_id"], "fac-1"))
+	assert.Check(t, cmp.DeepEqual(got["repos"], []any{"test-org/test-repo"}))
+	assert.Check(t, cmp.Equal(got["size"], "medium"))
+	assert.Check(t, cmp.Equal(got["snapshot_id"], ""))
+	envs := cci.FactoryEnvironments()
+	assert.Assert(t, cmp.Len(envs, 1))
+	assert.Check(t, cmp.Equal(envs[0].ContextName, ""))
+}
+
+func TestFactoryEnvironmentCreatePrintsASummary(t *testing.T) {
+	env, cci, workDir := setupReviewProject(t, nil)
+	cci.SetFactories(fakes.FactoryFactory{ID: "fac-1", OrgID: "org-aaa", Name: "acme"})
+
+	result := binary.RunCLI(t, []string{"factory", "environment", "create"}, env, workDir)
+
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	for _, want := range []string{
+		"Created environment test-repo (", ") in factory acme",
+		"Repo:     test-org/test-repo", "Size:     default", "Context:  none",
+		"Snapshot: none (default image; sessions run .chunk/setup)",
+	} {
+		assert.Check(t, cmp.Contains(result.Stdout, want))
+	}
+}
+
+func TestFactoryEnvironmentCreateRefuses(t *testing.T) {
+	const snapshot = "00000000-0000-4000-8000-0000000000aa"
+	gitlab := []string{"remote", "set-url", "origin", "https://gitlab.com/test-org/test-repo.git"}
+	acme := fakes.FactoryFactory{ID: "fac-1", OrgID: "org-aaa", Name: "acme"}
+	tests := []struct {
+		name      string
+		args      []string
+		git       []string
+		factories []fakes.FactoryFactory
+		setup     func(cci *fakes.FakeCircleCI)
+		wantExit  int // 0 means any non-zero
+		wantErr   []string
+		wantEnvs  int
+	}{
+		{
+			name:      "bad size",
+			args:      []string{"--size", "huge"},
+			factories: []fakes.FactoryFactory{acme},
+			wantExit:  2,
+			wantErr:   []string{"small, medium, large, xlarge, 2xlarge"},
+		},
+		{
+			name:      "snapshot not a UUID",
+			args:      []string{"--snapshot", "not-a-uuid"},
+			factories: []fakes.FactoryFactory{acme},
+			wantExit:  2,
+			wantErr:   []string{`--snapshot must be a snapshot ID (a UUID), not "not-a-uuid".`},
+		},
+		{
+			name:      "name taken",
+			factories: []fakes.FactoryFactory{acme},
+			setup: func(cci *fakes.FakeCircleCI) {
+				cci.AddFactoryEnvironment(fakes.FactoryEnvironment{FactoryID: "fac-1", Name: "test-repo", Repos: []string{"test-org/test-repo"}})
+			},
+			wantErr:  []string{`already has an environment named "test-repo"`, "--name"},
+			wantEnvs: 1,
+		},
+		{
+			name: "several factories",
+			factories: []fakes.FactoryFactory{
+				acme,
+				{
+					ID:    "fac-3",
+					OrgID: "org-aaa",
+					Name:  "beta",
+				},
+			},
+			wantExit: 2,
+			wantErr:  []string{"acme (fac-1)", "beta (fac-3)", "--factory"},
+		},
+		{
+			name:      "unknown --factory",
+			args:      []string{"--factory", "nope"},
+			factories: []fakes.FactoryFactory{acme},
+			wantExit:  2,
+			wantErr:   []string{"acme (fac-1)"},
+		},
+		{
+			name:      "no GitHub origin",
+			git:       gitlab,
+			factories: []fakes.FactoryFactory{acme},
+			wantExit:  2,
+			wantErr:   []string{"--repo"},
+		},
+		{
+			name:      "snapshot without name",
+			args:      []string{"--snapshot", snapshot},
+			git:       gitlab,
+			factories: []fakes.FactoryFactory{acme},
+			wantExit:  2,
+			wantErr:   []string{"--name"},
+		},
+		{
+			name:      "context not viewable",
+			args:      []string{"--context", "nope"},
+			factories: []fakes.FactoryFactory{acme},
+			setup:     func(cci *fakes.FakeCircleCI) { cci.SetFactoryContexts("org-aaa", "factory-secrets") },
+			wantErr:   []string{"no such context"},
+		},
+		{
+			name: "no factory in org",
+			factories: []fakes.FactoryFactory{
+				{
+					ID:    "fac-2",
+					OrgID: "org-bbb",
+					Name:  "other",
+				},
+			},
+			wantExit: 2,
+			wantErr:  []string{"other (fac-2)", "--factory"},
+		},
+		{
+			name: "ambiguous --factory",
+			args: []string{"--factory", "acme"},
+			factories: []fakes.FactoryFactory{
+				acme,
+				{
+					ID:    "fac-2",
+					OrgID: "org-bbb",
+					Name:  "other",
+				},
+				{
+					ID:    "fac-3",
+					OrgID: "org-bbb",
+					Name:  "acme",
+				},
+			},
+			wantExit: 2,
+			wantErr:  []string{"acme (fac-1)", "acme (fac-3)"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			env, cci, workDir := setupReviewProject(t, nil)
+			cci.SetFactories(tt.factories...)
+			if tt.setup != nil {
+				tt.setup(cci)
+			}
+			if tt.git != nil {
+				git := exec.Command("git", tt.git...)
+				git.Dir = workDir
+				git.Env = gitrepo.GitEnv(workDir)
+				out, err := git.CombinedOutput()
+				assert.NilError(t, err, string(out))
+			}
+
+			args := append([]string{"factory", "environment", "create"}, tt.args...)
+			result := binary.RunCLI(t, args, env, workDir)
+
+			if tt.wantExit == 0 {
+				assert.Check(t, result.ExitCode != 0, "stdout: %s", result.Stdout)
+			} else {
+				assert.Check(t, cmp.Equal(result.ExitCode, tt.wantExit), "stderr: %s", result.Stderr)
+			}
+			for _, want := range tt.wantErr {
+				assert.Check(t, cmp.Contains(result.Stderr, want))
+			}
+			assert.Check(t, cmp.Len(cci.FactoryEnvironments(), tt.wantEnvs))
+		})
+	}
+}
+
+// list shows every environment of the factory, across pages, and show finds
+// one by name.
+func TestFactoryEnvironmentListAndShow(t *testing.T) {
+	env, cci, workDir := setupReviewProject(t, nil)
+	cci.SetFactories(fakes.FactoryFactory{ID: "fac-1", OrgID: "org-aaa", Name: "acme"})
+	cci.FactoryPageSize = 2
+	for _, n := range []string{"a", "b", "c"} {
+		cci.AddFactoryEnvironment(fakes.FactoryEnvironment{FactoryID: "fac-1", Name: n, Repos: []string{"test-org/" + n}})
+	}
+
+	list := binary.RunCLI(t, []string{"factory", "environment", "list", "--json"}, env, workDir)
+	assert.Equal(t, list.ExitCode, 0, "stderr: %s", list.Stderr)
+	var envs []map[string]any
+	err := json.Unmarshal([]byte(list.Stdout), &envs)
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Len(envs, 3))
+
+	text := binary.RunCLI(t, []string{"factory", "environment", "list"}, env, workDir)
+	assert.Equal(t, text.ExitCode, 0, "stderr: %s", text.Stderr)
+	assert.Check(t, cmp.Contains(text.Stdout, "NAME"))
+	assert.Check(t, cmp.Contains(text.Stdout, "test-org/c"))
+
+	show := binary.RunCLI(t, []string{"factory", "environment", "show", "a"}, env, workDir)
+	assert.Equal(t, show.ExitCode, 0, "stderr: %s", show.Stderr)
+	assert.Check(t, cmp.Contains(show.Stdout, "test-org/a"))
+	assert.Check(t, cmp.Contains(show.Stdout, "in factory acme"))
+
+	missing := binary.RunCLI(t, []string{"factory", "environment", "show", "00000000-0000-4000-8000-000000000099"}, env, workDir)
+	assert.Check(t, cmp.Equal(missing.ExitCode, 5))
+	assert.Check(t, cmp.Contains(missing.Stderr, "00000000-0000-4000-8000-000000000099"))
+
+	nope := binary.RunCLI(t, []string{"factory", "environment", "show", "nope"}, env, workDir)
+	assert.Check(t, cmp.Equal(nope.ExitCode, 5))
+	assert.Check(t, cmp.Contains(nope.Stderr, `"nope"`))
+	assert.Check(t, cmp.Contains(nope.Stderr, "acme"))
+}
+
+func TestFactoryEnvironmentListWithNone(t *testing.T) {
+	env, cci, workDir := setupReviewProject(t, nil)
+	cci.SetFactories(fakes.FactoryFactory{ID: "fac-1", OrgID: "org-aaa", Name: "acme"})
+
+	result := binary.RunCLI(t, []string{"factory", "environment", "list"}, env, workDir)
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stdout, "No environments"))
+	assert.Check(t, cmp.Contains(result.Stdout, "chunk factory environment create"))
+
+	asJSON := binary.RunCLI(t, []string{"factory", "environment", "list", "--json"}, env, workDir)
+	assert.Equal(t, asJSON.ExitCode, 0, "stderr: %s", asJSON.Stderr)
+	assert.Check(t, cmp.Equal(strings.TrimSpace(asJSON.Stdout), "[]"))
 }

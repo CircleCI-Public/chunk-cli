@@ -85,6 +85,11 @@ type factoryComment struct {
 func (f *FakeCircleCI) registerFactory(r *gin.Engine) {
 	r.POST("/api/v3/factory/plans", f.handleCreatePlan)
 	r.GET("/api/v3/factory/factories", f.handleListFactories)
+	r.POST("/api/v3/factory/environments", f.handleCreateEnvironment)
+	r.GET("/api/v3/factory/environments", f.handleListEnvironments)
+	r.GET("/api/v3/factory/environments/:id", f.handleGetEnvironment)
+	r.PUT("/api/v3/factory/environments/:id", f.handleReplaceEnvironment)
+	r.DELETE("/api/v3/factory/environments/:id", f.handleDeleteEnvironment)
 	r.GET("/api/v3/factory/plans", f.handleListPlans)
 	r.GET("/api/v3/factory/plans/:id", f.handleGetPlan)
 	r.DELETE("/api/v3/factory/plans/:id", f.handleDeletePlan)

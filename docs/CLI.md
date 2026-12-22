@@ -153,7 +153,11 @@ chunk
 │
 ├── factory                         # Plan changes and build them in factory
 │   ├── plan [request]              # Plan a change in factory, on one of your factory workers
-│   └── bootstrap                   # Set up this project for chunk factory: config and sidecar image
+│   ├── bootstrap                   # Set up this project for chunk factory: config and sidecar image
+│   └── environment                 # Manage the environments factory makes plans' sidecars from
+│       ├── create                  # Create one for this repo (--name, --repo, --size, --context, --snapshot, --factory, --json)
+│       ├── list                    # List the factory's environments (--factory, --json)
+│       └── show <env>              # Print one, by ID or name (--factory, --json)
 │       --skip-sidecar              # Leave out setting up and recording the sidecar image
 │       --snapshot-name <name>      # Name the sidecar image's snapshot (default: <repo>-<YYYY-MM-DD>-<HHMMSS>)
 │       --org-id <id>               # Organization ID
@@ -596,6 +600,16 @@ chunk
   a CircleCI token; it needs no Claude credential, GitHub token or GitHub
   `origin`. `--json` reports `config_written` and the snapshot as
   `sidecar_image` (empty when no image was recorded).
+- **`chunk factory environment` manages the environments factory makes plans'
+  sidecars from.** An environment is a repo (and optionally a sidecar
+  snapshot), a size and a context. Without `--factory` (an ID or a name) the
+  one factory in the org (`CIRCLECI_ORG_ID`, then `orgID` in
+  `.chunk/config.json`) is used; none or several is a usage error (exit 2)
+  that names `--factory`. `create` with no flags makes an environment for this
+  repo: the repo is the GitHub origin's `OWNER/NAME`, the name is the repo's
+  `NAME`, and there is no snapshot, so sessions start from the default image
+  and run `.chunk/setup`. `show` takes an ID or a name, and `list` shows every
+  environment of the factory.
 - **`ui` is Flows and the plans opened from it.** The dashboard opens on
   Flows: your open flows in factory, grouped by who they wait on, then by
   phase, with the selected flow's plan sections, units and open comments
