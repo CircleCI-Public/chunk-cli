@@ -3,6 +3,8 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -29,6 +31,7 @@ func newSkillInstallCmd() *cobra.Command {
 	var jsonOut bool
 	var userScope bool
 	var projectScope bool
+	var agentFlag []string
 
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -38,8 +41,15 @@ func newSkillInstallCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			agentNames := skills.AgentNames()
+			if cmd.Flags().Changed("agent") {
+				agentNames, err = checkAgents(agentFlag)
+				if err != nil {
+					return err
+				}
+			}
 			io := iostream.FromCmd(cmd)
-			results := skills.Install(scope, baseDir)
+			results := skills.Install(scope, baseDir, agentNames)
 			if jsonOut {
 				if err := iostream.PrintJSON(io.Out, results); err != nil {
 					return err
@@ -79,8 +89,28 @@ func newSkillInstallCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output as JSON")
 	cmd.Flags().BoolVar(&userScope, "user", false, "Install into user-level agent config directories (~/.claude/skills, ~/.agents/skills, ~/.config/opencode/skills)")
 	cmd.Flags().BoolVar(&projectScope, "project", false, "Install into project-level agent config directories (.claude/skills, .agents/skills, .opencode/skills) [default]")
+	cmd.Flags().StringSliceVar(&agentFlag, "agent", nil,
+		"Agent to install for: "+strings.Join(skills.AgentNames(), ", ")+" (repeatable or comma-separated)")
 
 	return cmd
+}
+
+// checkAgents rejects names given to --agent that are not supported agents.
+func checkAgents(names []string) ([]string, error) {
+	supported := skills.AgentNames()
+	if len(names) == 0 {
+		names = []string{""}
+	}
+	for _, name := range names {
+		if !slices.Contains(supported, name) {
+			return nil, newUserError(fmt.Sprintf("Unknown agent %q.", name)).
+				withSuggestion("Supported agents: " + strings.Join(supported, ", ") + ".").
+				withCode("command.invalid_args").
+				withExitCode(ExitBadArgs).
+				withoutDetail()
+		}
+	}
+	return names, nil
 }
 
 func newSkillListCmd() *cobra.Command {

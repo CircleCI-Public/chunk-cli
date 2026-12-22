@@ -46,6 +46,7 @@ chunk
 │
 ├── skill
 │   ├── install                     # Install all skills
+│   │   --agent <name>              # Agent to install for: claude, codex, opencode (repeatable or comma-separated)
 │   └── list                        # List skills and install status
 │
 ├── mutate [path]                   # Find test coverage gaps via mutation testing

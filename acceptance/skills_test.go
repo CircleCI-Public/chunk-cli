@@ -1,6 +1,7 @@
 package acceptance
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -524,4 +525,93 @@ func TestSkillsListNoFlagsDefaultsToProjectScope(t *testing.T) {
 	_, err := os.Stat(filepath.Join(env.HomeDir, ".claude", "skills"))
 	assert.Assert(t, os.IsNotExist(err),
 		"default list should not have touched user home skills dir")
+}
+
+func TestSkillsInstallAgentFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantDirs []string
+		wantExit int
+		wantErr  string
+	}{
+		{
+			name:     "only the named agent",
+			args:     []string{"--agent", "codex"},
+			wantDirs: []string{".agents"},
+		},
+		{
+			name:     "comma-separated and repeated",
+			args:     []string{"--agent", "claude,claude", "--agent", "opencode"},
+			wantDirs: []string{".claude", ".opencode"},
+		},
+		{
+			name:     "unknown agent",
+			args:     []string{"--agent", "claude,cursor"},
+			wantExit: 2,
+			wantErr:  `Unknown agent "cursor".`,
+		},
+		{
+			name:     "empty value",
+			args:     []string{"--agent", ""},
+			wantExit: 2,
+			wantErr:  "Supported agents: claude, codex, opencode.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.NewTestEnv(t)
+			projectDir := t.TempDir()
+
+			result := binary.RunCLI(t, append([]string{"skill", "install"}, tc.args...), env, projectDir)
+			assert.Check(t, cmp.Equal(result.ExitCode, tc.wantExit), "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+			assert.Check(t, cmp.Contains(result.Stderr, tc.wantErr))
+
+			entries, err := os.ReadDir(projectDir)
+			assert.NilError(t, err)
+			var dirs []string
+			for _, e := range entries {
+				dirs = append(dirs, e.Name())
+			}
+			assert.Check(t, cmp.DeepEqual(dirs, tc.wantDirs))
+			for _, dir := range tc.wantDirs {
+				_, err := os.Stat(filepath.Join(projectDir, dir, "skills", "chunk-review", "SKILL.md"))
+				assert.Check(t, err)
+			}
+		})
+	}
+}
+
+func TestSkillsInstallLeavesOtherAgentsAlone(t *testing.T) {
+	env := testenv.NewTestEnv(t)
+	projectDir := t.TempDir()
+
+	result := binary.RunCLI(t, []string{"skill", "install", "--agent", "claude"}, env, projectDir)
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	edited := filepath.Join(projectDir, ".claude", "skills", "chunk-review", "SKILL.md")
+	err := os.WriteFile(edited, []byte("edited"), 0o644)
+	assert.NilError(t, err)
+
+	result = binary.RunCLI(t, []string{"skill", "install", "--agent", "codex"}, env, projectDir)
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stdout, "codex: installed chunk-review"))
+	assert.Check(t, !strings.Contains(result.Stdout, "claude:"), result.Stdout)
+	got, err := os.ReadFile(edited)
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Equal(string(got), "edited"))
+}
+
+func TestSkillsInstallAgentFlagJSON(t *testing.T) {
+	env := testenv.NewTestEnv(t)
+
+	result := binary.RunCLI(t, []string{"skill", "install", "--json", "--agent", "codex"}, env, t.TempDir())
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+
+	var got []map[string]any
+	err := json.Unmarshal([]byte(result.Stdout), &got)
+	assert.NilError(t, err, result.Stdout)
+	assert.Assert(t, cmp.Len(got, 1))
+	assert.Check(t, cmp.Equal(got[0]["agent"], "codex"))
+	assert.Check(t, cmp.Equal(got[0]["skipped"], false))
+	assert.Check(t, cmp.Contains(got[0]["installed"], "chunk-review"))
+	assert.Check(t, cmp.Len(got[0]["updated"], 0))
 }
