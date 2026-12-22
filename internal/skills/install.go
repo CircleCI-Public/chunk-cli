@@ -68,7 +68,7 @@ var All = []Skill{
 	},
 	{
 		Name:        "chunk-environment-setup",
-		Description: `Interactive wizard for setting up a repo's environment: the .chunk/setup script, tested on a chunk sidecar, then a snapshot or a factory environment. Use when asked to "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "I've never used a chunk sidecar before", "set up a factory environment", "create an environment for this repo", or "environment setup". Covers auth, orgID, sidecar creation, writing and testing .chunk/setup, then either creating a factory environment with chunk factory environment create or creating a snapshot and handing off to the dev loop.`,
+		Description: `Interactive wizard for setting up a repo's environment: the .chunk/setup script, tested on a chunk sidecar, then a factory environment. Use when asked to "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "I've never used a chunk sidecar before", "set up a factory environment", "create an environment for this repo", or "environment setup". Covers auth, orgID, sidecar creation, writing and testing .chunk/setup, then creating a factory environment with chunk factory environment create.`,
 	},
 }
 

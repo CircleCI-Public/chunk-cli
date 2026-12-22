@@ -92,7 +92,7 @@ Smart entry point for all sidecar workflows. Probes your current state (CLI inst
 1. Runs read-only state probes (`chunk --version`, `chunk auth status`, config, `chunk sidecar current`)
 2. Asks what you want to do, with options tailored to your current state
 3. Routes to the matching flow:
-   - No sidecar, no snapshot → delegates to `chunk-environment-setup` for first-time onboarding
+   - No sidecar, no snapshot → delegates to `chunk-environment-setup` for first-time onboarding (writes and tests `.chunk/setup`, creates a factory environment)
    - Snapshot configured, no active sidecar → launches from snapshot, then starts the dev loop
    - Active sidecar → sync → validate loop, with options for debug, scaffolding, or snapshot management
 
@@ -120,7 +120,7 @@ Agent: [probes state — active sidecar found]
 
 **Trigger phrases**: "set up chunk sidecar", "onboard to chunk", "first time sidecar", "configure sidecar from scratch", "walk me through sidecar setup", "I've never used a chunk sidecar before", "set up a factory environment", "create an environment for this repo", "environment setup"
 
-Interactive onboarding wizard for setting up a repo's environment (the `.chunk/setup` script, tested on a sidecar) from scratch. Also invoked automatically by `chunk-sidecar` when no sidecar or snapshot is configured.
+Interactive onboarding wizard for setting up a repo's environment from scratch: it writes the `.chunk/setup` script, tests it on a sidecar booted from factory's session image, runs the repo's build and tests there, and creates a factory environment for the repo. Also invoked automatically by `chunk-sidecar` when no sidecar or snapshot is configured.
 
 **Prerequisites**:
 - `chunk` CLI installed
@@ -131,15 +131,13 @@ Interactive onboarding wizard for setting up a repo's environment (the `.chunk/s
 1. **Prerequisites** — checks `chunk --version` and `chunk auth status`; explains each credential and what it's needed for
 2. **OrgID** — confirms your CircleCI org ID is set; explains how to find it in the dashboard if needed
 3. **Sidecar name** — asks whether to auto-generate a name or choose one
-4. **Create + sync** — runs `chunk sidecar create` and `chunk sidecar sync`; explains what sync does
-5. **Write `.chunk/setup`** — reads your CI config, lockfiles and version pins, writes a bash script that is safe to run twice and to snapshot (it installs dependencies and tools only, with no per-session state or secrets), and runs it twice on the sidecar with timings to prove a rerun is fast
+4. **Choose a size, create + sync** — recommends a size from your CI's `resource_class` and `parallelism` and asks, then runs `chunk sidecar create` with that size and the image factory boots sessions from (never a recorded or auto-picked snapshot), and `chunk sidecar sync`; explains what sync does. If `.chunk/config.json` records `validation.sidecarImage`, it says that is an older snapshot this setup does not use and carries on
+5. **Write `.chunk/setup`** — reads your CI config, lockfiles and version pins, writes a bash script that is safe to run twice (it installs dependencies and tools only, with no per-session state or secrets), or re-checks the one that exists against the same rules instead of rewriting it, and runs it twice on the sidecar with timings to prove a rerun is fast
 6. **Smarter Testing** — asks whether to install `circleci-testsuite` on the sidecar
-7. **Validate** — runs `chunk validate` and loops on failures until it passes
-8. **Snapshot, or factory environment** — asks whether you use factory:
-   - Plain chunk: creates a reusable snapshot, persists the image ID in config, launches a clean sidecar from it, and re-verifies.
-   - Factory: commits `.chunk/setup`, asks before pushing it to the default branch (or opens a PR), and creates the factory environment with `chunk factory environment create` (or updates the one that already sets up the repo).
+7. **Build and test** — runs each command configured in `.chunk/config.json` on the test sidecar (`chunk validate <name> --sidecar-id <id> --parallel 1`), skipping those marked `local: true`; a missing tool is fixed in `.chunk/setup` and retested
+8. **Factory environment** — commits `.chunk/setup` (and, if you agree, removes a recorded `validation.sidecarImage` from `.chunk/config.json` in the same commit), asks before pushing it to the default branch (or opens a PR), and creates the factory environment with `chunk factory environment create` (or updates the one that already sets up the repo).
 
-Ends with a summary of what was configured and instructions for using `/chunk-sidecar` for the dev loop going forward. For factory users the summary names the factory environment it created; each new session runs the pushed script.
+Ends with a summary of what was configured. It names the factory environment it created; each new session runs the pushed script. It never deletes the test sidecar: it gives you the command to do so.
 
 ---
 

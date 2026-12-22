@@ -53,7 +53,7 @@ AskUserQuestion:
   header: "Sidecar intent"
   question: "No sidecar is configured yet. What would you like to do?"
   options:
-    - "Walk me through first-time setup"
+    - "Walk me through first-time setup (writes and tests .chunk/setup, creates a factory environment)"
       → invoke the chunk-environment-setup skill via the Skill tool
     - "I have a snapshot ID — create from it"
       → ask user for the snapshot ID, then:
