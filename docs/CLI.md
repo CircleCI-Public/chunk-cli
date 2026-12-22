@@ -157,7 +157,9 @@ chunk
 │   └── environment                 # Manage the environments factory makes plans' sidecars from
 │       ├── create                  # Create one for this repo (--name, --repo, --size, --context, --snapshot, --factory, --json)
 │       ├── list                    # List the factory's environments (--factory, --json)
-│       └── show <env>              # Print one, by ID or name (--factory, --json)
+│       ├── show <env>              # Print one, by ID or name (--factory, --json)
+│       ├── update <env>            # Change only the settings given; "" clears one (--name, --repo, --size, --context, --snapshot, --factory, --json)
+│       └── delete <env>            # Delete one (--force, --factory)
 │       --skip-sidecar              # Leave out setting up and recording the sidecar image
 │       --snapshot-name <name>      # Name the sidecar image's snapshot (default: <repo>-<YYYY-MM-DD>-<HHMMSS>)
 │       --org-id <id>               # Organization ID
@@ -610,6 +612,10 @@ chunk
   `NAME`, and there is no snapshot, so sessions start from the default image
   and run `.chunk/setup`. `show` takes an ID or a name, and `list` shows every
   environment of the factory.
+  `update` changes only the settings given, and `""` clears one. A change
+  that would leave neither a repo nor a snapshot is refused before it is sent.
+  `delete` confirms unless `--force`, and refuses an environment a plan's
+  sidecar was made from.
 - **`ui` is Flows and the plans opened from it.** The dashboard opens on
   Flows: your open flows in factory, grouped by who they wait on, then by
   phase, with the selected flow's plan sections, units and open comments

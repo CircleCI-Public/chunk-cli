@@ -16,6 +16,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/internal/gitremote"
 	"github.com/CircleCI-Public/chunk-cli/internal/iostream"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 )
 
 // environmentSizes are the sizes factory accepts; "" is its default.
@@ -40,6 +41,8 @@ run .chunk/setup from the repo.`,
 	cmd.AddCommand(newFactoryEnvironmentCreateCmd())
 	cmd.AddCommand(newFactoryEnvironmentListCmd())
 	cmd.AddCommand(newFactoryEnvironmentShowCmd())
+	cmd.AddCommand(newFactoryEnvironmentUpdateCmd())
+	cmd.AddCommand(newFactoryEnvironmentDeleteCmd())
 	return cmd
 }
 
@@ -86,7 +89,14 @@ org.`,
 			}
 			env, err := api.CreateEnvironment(ctx, fac.ID, settings)
 			if err != nil {
-				return createEnvironmentError(fac, settings.Name, err)
+				return environmentWriteError(
+					fac, "create", settings.Name,
+					fmt.Sprintf(
+						"Pass --name to pick another, or change it with 'chunk factory environment update %s'.",
+						settings.Name,
+					),
+					err,
+				)
 			}
 			if jsonOut {
 				return iostream.PrintJSON(streams.Out, env)
@@ -189,6 +199,190 @@ func newFactoryEnvironmentShowCmd() *cobra.Command {
 	return cmd
 }
 
+func newFactoryEnvironmentUpdateCmd() *cobra.Command {
+	var name, repo, size, contextName, snapshot, factoryFlag string
+	var jsonOut bool
+
+	cmd := &cobra.Command{
+		Use:   "update ENV",
+		Short: "Change an environment's settings, by ID or name",
+		Long: `Change the settings of an environment, by ID or name. Only the flags given
+change; the rest stay as they are. An empty value clears a setting: --context ""
+removes the context, --snapshot "" the snapshot, and --size "" resets the size
+to factory's default. An environment keeps at least a repo or a snapshot.`,
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			streams := iostream.FromCmd(cmd)
+			flags := cmd.Flags()
+			if !flags.Changed("name") && !flags.Changed("repo") && !flags.Changed("size") &&
+				!flags.Changed("context") && !flags.Changed("snapshot") {
+				return newUserError("Pass at least one of --name, --repo, --size, --context or --snapshot.").
+					withCode("command.invalid_args").
+					withExitCode(ExitBadArgs).
+					withoutDetail()
+			}
+			if flags.Changed("size") {
+				if err := checkEnvironmentSize(size); err != nil {
+					return err
+				}
+			}
+			if flags.Changed("snapshot") {
+				if err := checkEnvironmentSnapshot(snapshot); err != nil {
+					return err
+				}
+			}
+			api, orgID, err := environmentClient()
+			if err != nil {
+				return err
+			}
+			env, facName, err := findEnvironment(ctx, api, args[0], factoryFlag, orgID)
+			if err != nil {
+				return err
+			}
+			settings := circleci.EnvironmentSettings{
+				Name: env.Name, Repos: env.Repos, Size: env.Size,
+				ContextName: env.ContextName, SnapshotID: env.SnapshotID,
+			}
+			if flags.Changed("name") {
+				settings.Name = name
+			}
+			if flags.Changed("repo") {
+				settings.Repos = nil
+				if repo != "" {
+					if err := checkEnvironmentRepo(repo); err != nil {
+						return err
+					}
+					settings.Repos = []string{repo}
+				}
+			}
+			if flags.Changed("size") {
+				settings.Size = size
+			}
+			if flags.Changed("context") {
+				settings.ContextName = contextName
+			}
+			if flags.Changed("snapshot") {
+				settings.SnapshotID = snapshot
+			}
+			if len(settings.Repos) == 0 && settings.SnapshotID == "" {
+				return newUserError(
+					"An environment needs a repo or a snapshot; this change would leave it with neither.",
+				).
+					withCode("command.invalid_args").
+					withSuggestion("Pass --repo OWNER/NAME or --snapshot ID along with it.").
+					withExitCode(ExitBadArgs).
+					withoutDetail()
+			}
+			updated, err := api.ReplaceEnvironment(ctx, *env, settings)
+			if err != nil {
+				return environmentWriteError(
+					circleci.Factory{ID: env.FactoryID, Name: facName}, "update", settings.Name,
+					"Pass --name to pick another.", err,
+				)
+			}
+			if jsonOut {
+				return iostream.PrintJSON(streams.Out, updated)
+			}
+			streams.Printf("Updated environment %s (%s) in factory %s\n", updated.Name, updated.ID, facName)
+			printEnvironmentDetails(streams, *updated)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&name, "name", "", "New environment name")
+	cmd.Flags().StringVar(&repo, "repo", "", "GitHub repo as OWNER/NAME (\"\" for none)")
+	cmd.Flags().StringVar(
+		&size, "size", "",
+		"Sidecar size: "+strings.Join(environmentSizes, ", ")+" (\"\" for factory's default)",
+	)
+	cmd.Flags().StringVar(&contextName, "context", "", "CircleCI context name (\"\" for none)")
+	cmd.Flags().StringVar(&snapshot, "snapshot", "", "Sidecar snapshot ID (\"\" for none)")
+	cmd.Flags().StringVar(
+		&factoryFlag, "factory", "",
+		"Factory ID or name, to look ENV up by name (default: the only factory in your org)",
+	)
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output as JSON")
+	return cmd
+}
+
+func newFactoryEnvironmentDeleteCmd() *cobra.Command {
+	var factoryFlag string
+	var force bool
+
+	cmd := &cobra.Command{
+		Use:          "delete ENV",
+		Short:        "Delete an environment, by ID or name",
+		Args:         cobra.ExactArgs(1),
+		SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			streams := iostream.FromCmd(cmd)
+			api, orgID, err := environmentClient()
+			if err != nil {
+				return err
+			}
+			env, facName, err := findEnvironment(ctx, api, args[0], factoryFlag, orgID)
+			if err != nil {
+				return err
+			}
+			if !force {
+				const action = "delete environment"
+				if nonInteractive() {
+					return errNoForce(action)
+				}
+				confirmed, err := ui.Confirm(fmt.Sprintf("Delete environment %s (%s)?", env.Name, env.ID), false)
+				if errors.Is(err, ui.ErrNoTTY) {
+					return errNoForce(action)
+				}
+				if err != nil || !confirmed {
+					streams.ErrPrintln("Cancelled.")
+					return nil
+				}
+			}
+			if err := api.DeleteEnvironment(ctx, env.ID); err != nil {
+				return deleteEnvironmentError(env.Name, facName, err)
+			}
+			streams.Printf("Deleted environment %s (%s).\n", env.Name, env.ID)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(
+		&factoryFlag, "factory", "",
+		"Factory ID or name, to look ENV up by name (default: the only factory in your org)",
+	)
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "Skip confirmation prompt")
+	return cmd
+}
+
+// deleteEnvironmentError phrases a failed delete of environment name; facName
+// is its factory's name (or ID).
+func deleteEnvironmentError(name, facName string, err error) error {
+	if errors.Is(err, circleci.ErrNotAuthorized) {
+		return newUserError(
+			fmt.Sprintf("Deleting an environment needs manage-org-access on factory %s's org.", facName),
+		).
+			withCode("auth.not_authorized").
+			withExitCode(ExitAuthError).
+			withoutDetail().
+			wrap(err)
+	}
+	if se, ok := errors.AsType[*circleci.StatusError](err); ok && se.StatusCode == http.StatusConflict {
+		return newUserError(
+			fmt.Sprintf(
+				"Environment %s is in use: a plan's sidecar was made from it. "+
+					"Delete it once that plan's sidecar is gone.",
+				name,
+			),
+		).
+			withCode("factory.environment_in_use").
+			withExitCode(ExitAPIError).
+			withoutDetail().
+			wrap(err)
+	}
+	return environmentAPIError("delete the environment", err)
+}
+
 // environmentClient is the factory client and the org ID of the working
 // directory's project, "" when it has none.
 func environmentClient() (*circleci.Client, string, error) {
@@ -264,16 +458,12 @@ func environmentSettingsToCreate(
 	}
 	s := circleci.EnvironmentSettings{Name: name, Size: size, ContextName: contextName, SnapshotID: snapshot}
 	if repo != "" {
-		owner, repoName, ok := strings.Cut(repo, "/")
-		if !ok || owner == "" || repoName == "" || strings.Contains(repoName, "/") {
-			return circleci.EnvironmentSettings{}, newUserError(fmt.Sprintf("--repo must be OWNER/NAME, not %q.", repo)).
-				withCode("command.invalid_args").
-				withExitCode(ExitBadArgs).
-				withoutDetail()
+		if err := checkEnvironmentRepo(repo); err != nil {
+			return circleci.EnvironmentSettings{}, err
 		}
 		s.Repos = []string{repo}
 		if s.Name == "" {
-			s.Name = repoName
+			_, s.Name, _ = strings.Cut(repo, "/")
 		}
 	}
 	if s.Name == "" {
@@ -286,20 +476,21 @@ func environmentSettingsToCreate(
 	return s, nil
 }
 
-// createEnvironmentError phrases a failed create in factory fac.
-func createEnvironmentError(fac circleci.Factory, name string, err error) error {
-	if authErr := notAuthorized("create environments", "", err); authErr != nil {
+// environmentWriteError phrases a failed create or update (verb) in factory
+// fac; conflictHint is the suggestion shown when the name is taken.
+func environmentWriteError(fac circleci.Factory, verb, name, conflictHint string, err error) error {
+	if authErr := notAuthorized(verb+" environments", "", err); authErr != nil {
 		return authErr
 	}
 	if se, ok := errors.AsType[*circleci.StatusError](err); ok && se.StatusCode == http.StatusConflict {
 		return newUserError(fmt.Sprintf("Factory %s already has an environment named %q.", fac.Name, name)).
 			withCode("factory.environment_exists").
-			withSuggestion(fmt.Sprintf("Pass --name to pick another, or change it with 'chunk factory environment update %s'.", name)).
+			withSuggestion(conflictHint).
 			withExitCode(ExitAPIError).
 			withoutDetail().
 			wrap(err)
 	}
-	return environmentAPIError("create the environment", err)
+	return environmentAPIError(verb+" the environment", err)
 }
 
 // environmentAPIError phrases a failed call, showing factory's own message.

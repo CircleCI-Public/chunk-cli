@@ -252,20 +252,102 @@ func (f *FakeCircleCI) handleGetEnvironment(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": environmentEntity(e, orgID)})
 }
 
-// handleReplaceEnvironment is registered for update, which a later change
-// gives its behaviour.
+// SetFactoryEnvironmentInUse makes deleting the environment with ID id a 409,
+// as when a plan's sidecar was made from it.
+func (f *FakeCircleCI) SetFactoryEnvironmentInUse(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.factoryEnvironmentsInUse == nil {
+		f.factoryEnvironmentsInUse = map[string]bool{}
+	}
+	f.factoryEnvironmentsInUse[id] = true
+}
+
+// SetFactoryEnvironmentDeleteForbidden makes every environment delete a 403,
+// as for a user without manage-org-access.
+func (f *FakeCircleCI) SetFactoryEnvironmentDeleteForbidden(forbidden bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.factoryEnvironmentDeleteForbidden = forbidden
+}
+
+// handleReplaceEnvironment replaces every setting of the environment, as
+// create validates them; omitted ones are cleared.
 func (f *FakeCircleCI) handleReplaceEnvironment(c *gin.Context) {
 	if !f.factoryStart(c) {
 		return
 	}
-	factoryError(c, http.StatusNotImplemented, "replace is not served yet")
+	var body struct {
+		Data struct {
+			Attributes struct {
+				Name        string   `json:"name"`
+				ContextName string   `json:"context_name"`
+				Repos       []string `json:"repos"`
+				Size        string   `json:"size"`
+			} `json:"attributes"`
+			References struct {
+				FactoryFactory  *v3RefBody `json:"factory_factory"`
+				SidecarSnapshot *v3RefBody `json:"sidecar_snapshot"`
+			} `json:"references"`
+		} `json:"data"`
+	}
+	dec := json.NewDecoder(c.Request.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		factoryError(c, http.StatusBadRequest, "bad request body: "+err.Error())
+		return
+	}
+	e, ok := environmentFromBody(c, body.Data.Attributes.Name, body.Data.Attributes.Size,
+		body.Data.Attributes.Repos, body.Data.References.SidecarSnapshot)
+	if !ok {
+		return
+	}
+	e.ContextName = body.Data.Attributes.ContextName
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	i, ok := f.environment(c)
+	if !ok {
+		return
+	}
+	old := f.factoryEnvironments[i]
+	if ff := body.Data.References.FactoryFactory; ff != nil && ff.ID != old.FactoryID {
+		factoryError(c, http.StatusBadRequest, "factory_factory is not the environment's own")
+		return
+	}
+	orgID, _ := f.factoryOrg(old.FactoryID)
+	if e.ContextName != "" && !slices.Contains(f.factoryContexts[orgID], e.ContextName) {
+		factoryError(c, http.StatusNotFound, "no such context")
+		return
+	}
+	if f.environmentNameTaken(old.FactoryID, e.Name, old.ID) {
+		factoryError(c, http.StatusConflict, "an environment of that name exists in the factory")
+		return
+	}
+	e.ID, e.FactoryID, e.createdAt, e.updatedAt = old.ID, old.FactoryID, old.createdAt, time.Now().UTC()
+	f.factoryEnvironments[i] = e
+	c.JSON(http.StatusOK, gin.H{"data": environmentEntity(e, orgID)})
 }
 
-// handleDeleteEnvironment is registered for delete, which a later change
-// gives its behaviour.
 func (f *FakeCircleCI) handleDeleteEnvironment(c *gin.Context) {
 	if !f.factoryStart(c) {
 		return
 	}
-	factoryError(c, http.StatusNotImplemented, "delete is not served yet")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.factoryEnvironmentDeleteForbidden {
+		factoryError(c, http.StatusForbidden, "forbidden")
+		return
+	}
+	i, ok := f.environment(c)
+	if !ok {
+		return
+	}
+	id := f.factoryEnvironments[i].ID
+	if f.factoryEnvironmentsInUse[id] {
+		factoryError(c, http.StatusConflict, "environment is in use")
+		return
+	}
+	f.factoryEnvironments = slices.Delete(f.factoryEnvironments, i, i+1)
+	c.Status(http.StatusNoContent)
 }

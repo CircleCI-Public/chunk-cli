@@ -159,17 +159,20 @@ type FakeCircleCI struct {
 	CreateOrgStatusCode       int // override for POST /api/v2/organization
 
 	// Factory plans and their comments; see factory.go.
-	factoryPlans          map[string]*factoryPlan
-	factories             []FactoryFactory
-	factoryEnvironments   []FactoryEnvironment
-	factoryContexts       map[string][]string // viewable context names by org ID
-	factoryWorkers        map[string][]FactoryWorkerSession
-	factoryWorkerEntities map[string]FactoryWorker // served by GET /workers; same IDs as factoryWorkers
-	factoryReleaseFail    map[string]int
-	factoryClaimFail      map[string]int
-	FactoryStatusCode     int // override for every /api/v3/factory route
-	FactoryPlanStatusCode int // override for GET /api/v3/factory/plans/:id
-	FactoryPageSize       int // plans, comments or factories per list page; 0 means 20
+	factoryPlans        map[string]*factoryPlan
+	factories           []FactoryFactory
+	factoryEnvironments []FactoryEnvironment
+	factoryContexts     map[string][]string // viewable context names by org ID
+
+	factoryEnvironmentsInUse          map[string]bool
+	factoryEnvironmentDeleteForbidden bool
+	factoryWorkers                    map[string][]FactoryWorkerSession
+	factoryWorkerEntities             map[string]FactoryWorker // served by GET /workers; same IDs as factoryWorkers
+	factoryReleaseFail                map[string]int
+	factoryClaimFail                  map[string]int
+	FactoryStatusCode                 int // override for every /api/v3/factory route
+	FactoryPlanStatusCode             int // override for GET /api/v3/factory/plans/:id
+	FactoryPageSize                   int // plans, comments or factories per list page; 0 means 20
 	// CheckRunStatus, when set, is the status POST /api/v3/factory/check-runs
 	// answers every request with, storing nothing. Set it before the first
 	// request.

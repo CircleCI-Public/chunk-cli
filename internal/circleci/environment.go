@@ -156,3 +156,33 @@ func (c *Client) Environment(ctx context.Context, id string) (*Environment, erro
 	e := resp.Data.environment()
 	return &e, nil
 }
+
+// ReplaceEnvironment replaces every setting of environment e with s: what s
+// leaves empty is cleared. The request carries e's own factory.
+func (c *Client) ReplaceEnvironment(ctx context.Context, e Environment, s EnvironmentSettings) (*Environment, error) {
+	var resp struct {
+		Data environmentWire `json:"data"`
+	}
+	_, err := c.cl.Call(ctx, hc.NewRequest(http.MethodPut, "/api/v3/factory/environments/%s",
+		hc.RouteParams(e.ID),
+		hc.Body(environmentBody(e.FactoryID, s)),
+		hc.JSONDecoder(&resp),
+	))
+	if err != nil {
+		return nil, mapErr("replace environment", err)
+	}
+	out := resp.Data.environment()
+	return &out, nil
+}
+
+// DeleteEnvironment deletes environment id (a 204). One a plan's sidecar was made
+// from is a conflict (409).
+func (c *Client) DeleteEnvironment(ctx context.Context, id string) error {
+	_, err := c.cl.Call(ctx, hc.NewRequest(http.MethodDelete, "/api/v3/factory/environments/%s",
+		hc.RouteParams(id),
+	))
+	if err != nil {
+		return mapErr("delete environment", err)
+	}
+	return nil
+}
