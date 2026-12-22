@@ -164,7 +164,7 @@ run formatters directly instead of through `chunk validate`.
 
 Then, for each round of edits:
 
-1. `chunk sidecar sync` — pushes the local working tree (staged + unstaged) to the active sidecar. Skip if nothing changed.
+1. `chunk sidecar sync` — pushes the local working tree (staged + unstaged) to the active sidecar. Skip if nothing changed. If the repo has a `.chunk/setup`, it then runs it when it is new to this sidecar or it, a lockfile or a version pin changed; the first run can take minutes.
 2. `chunk validate` — runs configured commands. Commands marked `remote: true` in `.chunk/config.json` run on the sidecar; others run locally.
    - One command by name: `chunk validate <name>`
    - Ad-hoc remote command: `chunk validate --remote --cmd "<cmd>"`
@@ -240,7 +240,8 @@ If `circleci-testsuite` is not installed, fall back to manual validation (see v1
 - **Sidecar 404 on `current` / `sync` / `validate`** — sidecar was deleted externally. Run `chunk sidecar forget`, return to Step 0.
 - **`permission denied (publickey)`** — run `chunk sidecar add-ssh-key --public-key-file ~/.ssh/chunk_ai.pub`. If it persists, tell user to remove `~/.ssh/chunk_ai*` to regenerate the keypair.
 - **`context deadline exceeded` on SSH or API calls** — sidecar is unhealthy. If `sidecarImage` is set, create a fresh one from snapshot. Otherwise `chunk sidecar forget` and redo setup via `chunk-environment-setup`.
-- **Missing binary on sidecar** — `chunk validate --remote --cmd "<install-command>"`. Re-snapshot after `chunk validate` passes.
+- **`.chunk/setup failed on sidecar ...`** — the sidecar was not prepared, so no command ran on it. Read the output above the error, fix `.chunk/setup` and run again. To look at the machine, use `chunk sidecar exec` or `chunk sidecar ssh`: they do not sync. To check code meanwhile, `chunk validate --local`.
+- **Missing binary on sidecar** — add its install to `.chunk/setup` if the repo has one, and `chunk sidecar sync`. Otherwise `chunk validate --remote --cmd "<install-command>"`, and re-snapshot after `chunk validate` passes.
 - **`chunk validate` ran everything locally** — no command is marked `remote: true`. Run `chunk validate --mark-remote` (see Dev Loop). Do not paper over it with `--remote` on every call.
 - **`sync` errors about merge base** — ask user to push the branch (`git push -u origin <branch>`).
 - **Snapshot `--image` won't boot** — snapshot IDs are org-scoped. Confirm both the snapshot and new sidecar are in the same org.

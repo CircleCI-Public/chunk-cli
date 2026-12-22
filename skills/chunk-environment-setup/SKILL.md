@@ -195,6 +195,8 @@ chunk sidecar sync
 
 Sync mirrors your entire local tree (including staged and unstaged changes) to `~/workspace/<repo>` on the sidecar. You never need to commit or push first — the sidecar always sees exactly what's on your disk right now.
 
+If the repo already has a `.chunk/setup`, this sync also runs it on the sidecar and prints how long it took: that is the cold run Stage 5d asks for, so note the time. If it fails, the sync exits non-zero and prints the end of its output. Carry on to Stage 5, which fixes it.
+
 After sync, run `chunk sidecar current --json` and show the user the resolved `workspace` path so they know where their code lives on the sidecar.
 
 ---
@@ -273,13 +275,14 @@ Replace the `:` with the real install command for the image; do not leave it in 
 
 ### 5d. Test it on the sidecar, twice
 
-Sync the script to the sidecar, then run it twice, timing each run. `<id>` is the test sidecar's ID from Stage 4; pass it to every check, as Stage 6 does, so each one runs on that sidecar and not on one `chunk` picks or creates:
+`chunk sidecar sync` runs the script on the sidecar whenever it, a lockfile or a version pin has changed, so the first sync after you write it is the cold run. Then run it once more by hand, timed. `<id>` is the test sidecar's ID from Stage 4; pass it to every check, as Stage 6 does, so each one runs on that sidecar and not on one `chunk` picks or creates:
 
 ```bash
-chunk sidecar sync
-chunk validate --remote --sidecar-id <id> --parallel 1 --cmd "bash -c 'time bash .chunk/setup'"   # run 1: cold
+chunk sidecar sync --sidecar-id <id>   # run 1: cold. "finished on sidecar <id> in 1m10s" is its time
 chunk validate --remote --sidecar-id <id> --parallel 1 --cmd "bash -c 'time bash .chunk/setup'"   # run 2: warm
 ```
+
+If the sync prints no `running .chunk/setup` line, the sidecar already ran this exact script: use the time from the sync that did.
 
 If the command does not start in the repo root on the sidecar, run `chunk sidecar current --json`, read `workspace`, and prefix the command with `cd <workspace> &&`. Report both times to the user ("cold 70s, warm 3s"). The warm run should download nothing and reinstall nothing. Then check the tools the script installed from a plain non-login `sh`, one `command -v` path and version per tool; never dump the environment (it may hold secrets):
 
@@ -289,11 +292,11 @@ chunk validate --remote --sidecar-id <id> --parallel 1 --cmd "sh -c 'command -v 
 
 A fast warm run does not prove the script works: a step that wrongly skips is also fast. Only the repo's real build and tests on the test sidecar prove it (Stage 6).
 
-Whenever you edit the script, `chunk sidecar sync` again before the next run.
+Whenever you edit the script, `chunk sidecar sync` runs the new version.
 
-- **Case: the second run fails, or is not much faster than the first** (it fails, or takes more than half the first run's time when the first took 10 seconds or more): the script is not rerunnable. Find the unguarded step, fix the script, sync, and rerun both runs. Do not move on until the second run succeeds and is much faster.
-- **Case: the first run fails:** read the output, fix the script, sync, and rerun both.
-- **Case: no `.circleci/config.yml`, lockfile or version pin:** write the minimal script: the shebang, the header comment and `set -euo pipefail`, with a comment `# nothing inferred: add install commands here`. Run it twice as above. Tell the user plainly what you could not infer ("no CI config, lockfile or version pin found, so the script installs nothing yet") and ask what the project needs before continuing.
+- **Case: the second run fails, or is not much faster than the first** (it fails, or takes more than half the first run's time when the first took 10 seconds or more): the script is not rerunnable. Find the unguarded step, fix the script, sync, and run it by hand again. Do not move on until that run succeeds and is much faster than the cold one.
+- **Case: the sync fails with `.chunk/setup failed`:** read the output it printed (all of it is in `~/.local/state/chunk/setup.log` on the sidecar), fix the script, and sync again. Until it succeeds, `chunk validate` fails the same way, because it syncs first: to look around on the sidecar, use `chunk sidecar exec --sidecar-id <id> --command <cmd>` or `chunk sidecar ssh --sidecar-id <id>`, which do not sync.
+- **Case: no `.circleci/config.yml`, lockfile or version pin:** write the minimal script: the shebang, the header comment and `set -euo pipefail`, with a comment `# nothing inferred: add install commands here`. Test it as above. Tell the user plainly what you could not infer ("no CI config, lockfile or version pin found, so the script installs nothing yet") and ask what the project needs before continuing.
 
 ### Install circleci-testsuite (Smarter Testing)
 
@@ -312,7 +315,7 @@ AskUserQuestion:
       description: "Installs the circleci CLI and circleci-testsuite plugin so
                     you can run 'doctor' validation on the sidecar."
       → add the guarded step below to .chunk/setup (machine-wide section),
-        sync, and rerun the script twice (5d)
+        and test it again (5d)
     - "No — skip"
       → continue
 ```
@@ -475,7 +478,7 @@ Then tell the user how a plan uses it: when they hand a plan to a worker in the 
 
 ### F4. What to expect
 
-Tell the user: a failing script does not stop a session (see Stage 5), and its output is in the setup log on the sidecar. To change it, edit it, sync and rerun it twice on the sidecar (Stage 5d), commit, and ask before pushing again (F2).
+Tell the user: a failing script does not stop a session (see Stage 5), and its output is in the setup log on the sidecar. To change it, edit it, test it again on the sidecar (Stage 5d), commit, and ask before pushing again (F2).
 
 ---
 
@@ -503,5 +506,5 @@ Never run `chunk sidecar delete` yourself. If this run created more than one tes
 - **Auth errors (401/403, "token invalid")** — run `chunk auth status`. If the CircleCI token is stale or missing, re-run `chunk auth login` ([Logging in](#logging-in)). Never dump env vars.
 - **`permission denied (publickey)` on sync or exec** — run `chunk sidecar add-ssh-key --public-key-file ~/.ssh/chunk_ai.pub`. If it persists, tell the user to remove `~/.ssh/chunk_ai*` to regenerate the keypair on next use.
 - **`context deadline exceeded`** — sidecar is unhealthy. Run `chunk sidecar forget` and restart from Stage 4 with a new sidecar, using its new ID from then on.
-- **Missing binary after the script ran** — add the install to `.chunk/setup`, sync, rerun it twice (Stage 5d), then commit and push it to `<default>` (asking first, F2).
-- **A factory session is missing a tool or dependency** — read the setup log on the sidecar (F4), reproduce it by running the script twice on the sidecar (Stage 5d), and fix it per Stage 5b. Commit and push (asking first).
+- **Missing binary after the script ran** — add the install to `.chunk/setup`, test it again (Stage 5d), then commit and push it to `<default>` (asking first, F2).
+- **A factory session is missing a tool or dependency** — read the setup log on the sidecar (F4), reproduce it by testing the script on a new sidecar (Stage 5d), and fix it per Stage 5b. Commit and push (asking first).
