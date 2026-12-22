@@ -44,6 +44,10 @@ jobs:
     steps:
       - checkout
       - run: task mod-download
+      - run:
+          name: Install rsync
+          # The sync tests drive a real rsync and skip without it.
+          command: sudo apt-get update && sudo apt-get install -y rsync
       - go/with-cache:
           steps:
             - run:
@@ -60,6 +64,10 @@ jobs:
     steps:
       - checkout
       - run: task mod-download
+      - run:
+          name: Install rsync
+          # The sync tests drive a real rsync and skip without it.
+          command: sudo apt-get update && sudo apt-get install -y rsync
       - go/with-cache:
           steps:
             - run:

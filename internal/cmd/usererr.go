@@ -231,6 +231,21 @@ func missingWorkspace(sidecarID, dest, commands string, err error) error {
 		wrap(err)
 }
 
+// chunkSetupUserError phrases a *sidecar.ChunkSetupError, like sshSessionError,
+// and returns nil for any other error. Its Error is the script's failure alone,
+// for the callers that print that.
+func chunkSetupUserError(err error) error {
+	e, ok := errors.AsType[*sidecar.ChunkSetupError](err)
+	if !ok {
+		return nil
+	}
+	return newUserError(e.Message).
+		withCode("sidecar.chunk_setup_failed").
+		withSuggestion(e.Hint).
+		withoutDetail().
+		wrap(e)
+}
+
 func sshSessionError(err error) error {
 	if e, ok := errors.AsType[*sidecar.PublicKeyNotFoundError](err); ok {
 		return newUserError(fmt.Sprintf("SSH public key not found: %s", e.KeyPath)).

@@ -22,14 +22,16 @@ func TestSyncFlags(t *testing.T) {
 		t.Skip("rsync not on PATH")
 	}
 	tests := []struct {
-		name    string
-		notGit  bool
-		files   map[string]string // in the source
-		tracked []string          // added to git with -f
-		onDest  map[string]string // already on the destination
-		sent    []string          // must arrive, with the source's content
-		notSent []string          // must not arrive
-		kept    map[string]string // destination files left as they were
+		name           string
+		notGit         bool
+		files          map[string]string // in the source
+		tracked        []string          // added to git with -f
+		onDest         map[string]string // already on the destination
+		sent           []string          // must arrive, with the source's content
+		notSent        []string          // must not arrive
+		kept           map[string]string // destination files left as they were
+		sidecarIgnored []string          // what git on the sidecar lists as ignored
+		notKeptAll     bool              // the sync may delete under one of those
 	}{
 		{
 			name:    "a negated file is sent",
@@ -93,6 +95,46 @@ func TestSyncFlags(t *testing.T) {
 			sent:    []string{"x.txt"},
 			notSent: []string{"a.log", "keep.log"},
 		},
+		{
+			name:           "what only the sidecar has and git ignores there is kept",
+			files:          map[string]string{".gitignore": "node_modules/\n", "x.txt": "x\n"},
+			onDest:         map[string]string{"node_modules/dep": "x\n", "old.txt": "x\n"},
+			sidecarIgnored: []string{"node_modules/"},
+			sent:           []string{"x.txt"},
+			notSent:        []string{"old.txt"},
+			kept:           map[string]string{"node_modules/dep": "x\n"},
+		},
+		{
+			// The contents differ in length: rsync skips a file whose size and
+			// time both match.
+			name:           "a path no longer ignored is sent, and may lose files",
+			files:          map[string]string{"dist/a.js": "new\n"},
+			onDest:         map[string]string{"dist/a.js": "older\n"},
+			sidecarIgnored: []string{"dist/"},
+			kept:           map[string]string{"dist/a.js": "new\n"},
+			notKeptAll:     true,
+		},
+		{
+			// In a worktree the sidecar's git has no index to say bin/run is tracked.
+			name:           "a tracked file in a directory ignored on the sidecar",
+			files:          map[string]string{".gitignore": "bin/\n", "bin/run": "x\n"},
+			tracked:        []string{"bin/run"},
+			onDest:         map[string]string{"bin/tool": "x\n"},
+			sidecarIgnored: []string{"bin/"},
+			sent:           []string{"bin/run"},
+			notSent:        []string{"bin/tool"},
+			notKeptAll:     true,
+		},
+		{
+			name:           "outside a git repo what only the sidecar has may be lost",
+			notGit:         true,
+			files:          map[string]string{"x.txt": "x\n"},
+			onDest:         map[string]string{"node_modules/dep": "x\n"},
+			sidecarIgnored: []string{"node_modules/"},
+			sent:           []string{"x.txt"},
+			notSent:        []string{"node_modules/dep"},
+			notKeptAll:     true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -111,9 +153,10 @@ func TestSyncFlags(t *testing.T) {
 			if tt.notGit {
 				gitRoot = ""
 			}
-			flags, cleanup, err := syncFilterFlags(t.Context(), src, gitRoot)
+			flags, keptAll, cleanup, err := syncFilterFlags(t.Context(), src, gitRoot, tt.sidecarIgnored)
 			assert.NilError(t, err)
 			t.Cleanup(cleanup)
+			assert.Check(t, cmp.Equal(keptAll, !tt.notKeptAll))
 			args := append(append([]string{}, flags...), src+"/", dst+"/")
 			out, err := exec.CommandContext(t.Context(), "rsync", args...).CombinedOutput()
 			assert.NilError(t, err, string(out))

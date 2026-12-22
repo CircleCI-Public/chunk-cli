@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/coder/websocket"
+	"github.com/google/shlex"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -41,6 +42,10 @@ type SSHServer struct {
 	// runLocally, when set, executes each command on this machine instead of
 	// returning a canned result.
 	runLocally bool
+	// rsyncMu is held while a local rsync runs. A test's fake sidecars share one
+	// directory, where two rsyncs at once would delete each other's temporary
+	// files. Real sidecars have a disk each.
+	rsyncMu sync.Mutex
 	// localOverride answers the commands it handles when runLocally is set,
 	// instead of running them.
 	localOverride func(command string) (stdout string, exitCode int, ok bool)
@@ -211,10 +216,12 @@ func (s *SSHServer) SetResultFn(fn func(command string) (stdout string, exitCode
 	s.resultFn = fn
 }
 
-// RunLocally makes the server execute each command with sh on this machine,
-// wiring the session's stdin, stdout and stderr to it, instead of returning a
-// canned result. Paths on the "sidecar" are then local paths, which lets a test
-// drive a real rsync through the same tunnel chunk uses for a sidecar.
+// RunLocally makes the server execute each command on this machine, wiring the
+// session's stdin, stdout and stderr to it, instead of returning a canned
+// result. Like a real sidecar it runs no shell, so a command with shell syntax
+// fails unless it is handed to one. Paths on the "sidecar" are then local
+// paths, which lets a test drive a real rsync through the same tunnel chunk
+// uses for a sidecar. Only one rsync runs at a time.
 func (s *SSHServer) RunLocally() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -341,7 +348,7 @@ func (s *SSHServer) handleSession(ch ssh.Channel, requests <-chan *ssh.Request) 
 			stdout, exitCode, overridden = localOverride(cmd)
 		}
 		if runLocally && !overridden {
-			exitCode = runCommand(ch, cmd)
+			exitCode = s.runLocalCommand(ch, cmd)
 			exitPayload := make([]byte, 4)
 			binary.BigEndian.PutUint32(exitPayload, uint32(exitCode)) //nolint:gosec // exit codes are 0-255
 			_, _ = ch.SendRequest("exit-status", false, exitPayload)
@@ -369,12 +376,27 @@ func (s *SSHServer) handleSession(ch ssh.Channel, requests <-chan *ssh.Request) 
 	}
 }
 
-// runCommand runs command with sh, streaming the channel to and from it, and
-// returns its exit code. Stdin is copied by hand rather than assigned to the
-// command: exec would then wait for the client to close its end, which rsync
-// does only after the server side has exited.
+// runLocalCommand is runCommand, with one rsync at a time.
+func (s *SSHServer) runLocalCommand(ch ssh.Channel, command string) int {
+	if strings.HasPrefix(command, "rsync ") {
+		s.rsyncMu.Lock()
+		defer s.rsyncMu.Unlock()
+	}
+	return runCommand(ch, command)
+}
+
+// runCommand runs command, streaming the channel to and from it, and returns
+// its exit code. Like a real sidecar's SSH server it runs no shell: it splits
+// command into words, honouring quotes, and runs the first. Stdin is copied by
+// hand rather than assigned to the command: exec would then wait for the client
+// to close its end, which rsync does only after the server side has exited.
 func runCommand(ch ssh.Channel, command string) int {
-	cmd := exec.Command("sh", "-c", command) //nolint:gosec // a test fake; running the command is its purpose
+	words, err := shlex.Split(command)
+	if err != nil || len(words) == 0 {
+		_, _ = fmt.Fprintf(ch.Stderr(), "cannot run %q: %v\n", command, err)
+		return 127
+	}
+	cmd := exec.Command(words[0], words[1:]...) //nolint:gosec // a test fake; running the command is its purpose
 	cmd.Stdout = ch
 	cmd.Stderr = ch.Stderr()
 	stdin, err := cmd.StdinPipe()

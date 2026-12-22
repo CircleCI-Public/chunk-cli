@@ -246,6 +246,7 @@ func newSidecarCreateCmd() *cobra.Command {
 		Use:   "create",
 		Short: "Create a sidecar",
 		Long: "Create a sidecar.\n\n" +
+			"It does not run the project's .chunk/setup: the first 'chunk sidecar sync' does.\n\n" +
 			"--size makes it larger or smaller than the default (large):\n\n" +
 			"  Without --image, it boots the default image (cimg-base) at that size. It ignores\n" +
 			"  validation.sidecarImage and the org snapshot chunk would otherwise pick.\n\n" +
@@ -622,7 +623,10 @@ func newSidecarSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "sync",
 		Short: "Sync files to a sidecar",
-		Args:  noArgs,
+		Long: "Sync files to a sidecar, then run the project's .chunk/setup there.\n\n" +
+			"The script runs when this sidecar has not run it yet, or when it, a lockfile or a version pin\n" +
+			"changed. If it fails, so does the sync.",
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			io := iostream.FromCmd(cmd)
 			if err := resolveSidecarID(cmd.Context(), &sidecarID); err != nil {
@@ -648,13 +652,16 @@ func newSidecarSyncCmd() *cobra.Command {
 			}
 			err = sidecar.RsyncSync(cmd.Context(), client, sidecarID, workdir, cwd, syncFn)
 			if err != nil {
+				if err := sidecarUnavailable(sidecarID, err); err != nil {
+					return err
+				}
+				if err := chunkSetupUserError(err); err != nil {
+					return err
+				}
 				if err := sshSessionError(err); err != nil {
 					return err
 				}
 				if err := notAuthorized("sync files", rc.CircleCITokenSource, err); err != nil {
-					return err
-				}
-				if err := sidecarUnavailable(sidecarID, err); err != nil {
 					return err
 				}
 				return &userError{
