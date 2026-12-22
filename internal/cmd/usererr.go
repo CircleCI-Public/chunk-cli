@@ -246,6 +246,28 @@ func chunkSetupUserError(err error) error {
 		wrap(e)
 }
 
+// loneChunkSetupError returns the error chunkSetupUserError made when it is all
+// that err joins, so that its message and suggestion are shown: errors.Join
+// hides them. Any other err is returned as it is.
+func loneChunkSetupError(err error) error {
+	e := err
+	for {
+		joined, ok := e.(interface{ Unwrap() []error })
+		if !ok {
+			break
+		}
+		errs := joined.Unwrap()
+		if len(errs) != 1 {
+			return err
+		}
+		e = errs[0]
+	}
+	if ue, ok := errors.AsType[*userError](e); ok && ue.ErrorCode() == "sidecar.chunk_setup_failed" {
+		return ue
+	}
+	return err
+}
+
 func sshSessionError(err error) error {
 	if e, ok := errors.AsType[*sidecar.PublicKeyNotFoundError](err); ok {
 		return newUserError(fmt.Sprintf("SSH public key not found: %s", e.KeyPath)).

@@ -81,6 +81,21 @@ func findChunkSetup(ctx context.Context, cwd, gitRoot string) setupScript {
 	return setupNone
 }
 
+// warnChunkSetupSkipped says that .chunk/setup was not run because files were
+// not synced, when a sync of dir would have run it or warned about it.
+func warnChunkSetupSkipped(ctx context.Context, dir string, status iostream.StatusFunc) {
+	cwd, err := filepath.Abs(dir)
+	if err != nil {
+		return
+	}
+	gitRoot, _ := findGitRootFrom(cwd)
+	switch findChunkSetup(ctx, cwd, gitRoot) {
+	case setupRuns, setupRootOnly:
+		status(iostream.LevelWarn, ".chunk/setup was not run because of --skip-sync.")
+	case setupNone, setupIgnored:
+	}
+}
+
 // gitIgnores reports whether git ignores the file at rel in dir. A tracked file
 // is not ignored, whatever the ignore rules say.
 func gitIgnores(ctx context.Context, dir, rel string) bool {

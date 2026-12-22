@@ -225,6 +225,9 @@ A prompts directory named "results" must be passed as ./results, since
 func newPool(ctx context.Context, client *circleci.Client, opts sidecar.PoolOptions, what, tokenSource string, statusFn iostream.StatusFunc) (*sidecar.Pool, error) {
 	pool, err := sidecar.NewPool(ctx, client, opts, statusFn)
 	if err != nil {
+		if setupErr := chunkSetupUserError(err); setupErr != nil {
+			return nil, setupErr
+		}
 		if authErr := notAuthorized("create sidecars", tokenSource, err); authErr != nil {
 			return nil, authErr
 		}
@@ -270,6 +273,9 @@ func agentNotInstalled(where string, err error) error {
 // from landing among later output.
 func waitPoolReady(ctx context.Context, pool *sidecar.Pool, what string) error {
 	if err := pool.WaitSynced(ctx); err != nil {
+		if setupErr := chunkSetupUserError(err); setupErr != nil {
+			return setupErr
+		}
 		return &userError{msg: fmt.Sprintf("The %s did not become ready.", what), err: err}
 	}
 	return nil

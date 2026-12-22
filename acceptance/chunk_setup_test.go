@@ -1,15 +1,18 @@
 package acceptance
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
 
+	"github.com/CircleCI-Public/chunk-cli/internal/sidecar"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/binary"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakes"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/gitrepo"
@@ -73,6 +76,21 @@ func (p *setupProject) ranOn(t *testing.T) []string {
 // onSidecar is name under the sidecars' shared home directory.
 func (p *setupProject) onSidecar(name string) string {
 	return filepath.Join(p.env.Extra["CHUNK_SIDECAR_HOME"], name)
+}
+
+// useActivePool writes the active state of the project's branch: a pool of
+// these sidecars.
+func (p *setupProject) useActivePool(t *testing.T, ids ...string) {
+	t.Helper()
+	dir := projectDataDir(t, p.env, p.workDir)
+	err := os.MkdirAll(dir, 0o755)
+	assert.NilError(t, err)
+	quoted, err := json.Marshal(ids)
+	assert.NilError(t, err)
+	state := `{"sidecar_ids":` + string(quoted) + `,"org_id":"org-aaa"}`
+	file := sidecar.StateFileName("", gitCurrentBranch(t, p.workDir))
+	err = os.WriteFile(filepath.Join(dir, file), []byte(state), 0o644)
+	assert.NilError(t, err)
 }
 
 // sync runs sidecar sync of dir on sidecar id.
@@ -248,5 +266,76 @@ func TestSidecarSyncWarnsAboutAChunkSetupItDoesNotRun(t *testing.T) {
 		assert.Check(t, cmp.Contains(result.Stderr, "was not run: only"))
 		ran := p.ranOn(t)
 		assert.Check(t, cmp.Len(ran, 0))
+	})
+}
+
+const twoCommands = `{"orgID":"org-aaa","commands":[{"name":"lint","run":"echo \"lint on $FAKE_SIDECAR_ID\""},{"name":"test","run":"echo \"test on $FAKE_SIDECAR_ID\""}]}`
+
+func TestValidateRunsNoCommandOnAnUnpreparedSidecar(t *testing.T) {
+	// The good sidecar's run is the slower, so the bad one has failed by the
+	// time commands start.
+	const failsOnBad = `if [ "$FAKE_SIDECAR_ID" = sidecar-bad ]; then exit 1; fi; sleep 1`
+
+	t.Run("a new pool", func(t *testing.T) {
+		p := newSetupProject(t, `{"orgID":"org-aaa","commands":[{"name":"test","run":"true","parallelism":3}]}`, "true", nil)
+		result := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+		assert.Check(t, cmp.Equal(result.ExitCode, 0), "stderr: %s", result.Stderr)
+		// The seed alone: its clones boot from the snapshot taken after it.
+		ran := p.ranOn(t)
+		assert.Check(t, cmp.DeepEqual(ran, []string{"sidecar-new-1"}))
+	})
+	t.Run("it fails on one member", func(t *testing.T) {
+		p := newSetupProject(t, twoCommands, failsOnBad, nil, func(cci *fakes.FakeCircleCI) {
+			// Listed, or the run would drop them as deleted.
+			cci.Sidecars = []fakes.Sidecar{{ID: "sidecar-good", OrgID: "org-aaa"}, {ID: "sidecar-bad", OrgID: "org-aaa"}}
+		})
+		p.useActivePool(t, "sidecar-good", "sidecar-bad")
+		result := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+		assert.Check(t, cmp.Equal(result.ExitCode, 0), "stderr: %s", result.Stderr)
+		out := result.Stdout + result.Stderr
+		assert.Check(t, cmp.Contains(out, "lint on sidecar-good"))
+		assert.Check(t, cmp.Contains(out, "test on sidecar-good"))
+		assert.Check(t, !strings.Contains(out, "on sidecar-bad\n"), "output: %s", out)
+		ran := p.ranOn(t)
+		slices.Sort(ran)
+		assert.Check(t, cmp.DeepEqual(ran, []string{"sidecar-bad", "sidecar-good"}))
+	})
+	for _, daemon := range []bool{false, true} {
+		name := "it fails on the named sidecar"
+		if daemon {
+			name += ", through the daemon"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := newSetupProject(t, twoCommands, failsOnBad, nil)
+			if daemon {
+				startDaemon(t, p.parallelProject)
+			}
+			result := binary.RunCLI(t, []string{"validate", "--sidecar-id", "sidecar-bad"}, p.env, p.workDir)
+			assert.Check(t, cmp.Equal(result.ExitCode, 1), "stderr: %s", result.Stderr)
+			assert.Check(t, cmp.Contains(result.Stderr, "Error: .chunk/setup failed on sidecar sidecar-bad (exit status 1)."))
+			assert.Check(t, cmp.Contains(result.Stderr, "Fix .chunk/setup and run again"))
+			assert.Check(t, !strings.Contains(result.Stdout+result.Stderr, "on sidecar-bad\n"))
+			created := createdImages(t, p.cci)
+			assert.Check(t, cmp.Len(created, 0))
+			deleted := deletedSidecars(p.cci)
+			assert.Check(t, cmp.Len(deleted, 0))
+		})
+	}
+	t.Run("it fails on the seed of a parallel command's pool", func(t *testing.T) {
+		p := newSetupProject(t, `{"orgID":"org-aaa","commands":[{"name":"test","run":"echo ran-it","parallelism":3}]}`, "exit 1", nil)
+		result := binary.RunCLI(t, []string{"validate"}, p.env, p.workDir)
+		assert.Check(t, cmp.Equal(result.ExitCode, 1), "stderr: %s", result.Stderr)
+		assert.Check(t, cmp.Contains(result.Stderr, "Error: .chunk/setup failed on sidecar sidecar-new-1 (exit status 1)."))
+		assert.Check(t, cmp.Contains(result.Stderr, "Fix .chunk/setup and run again"))
+		deleted := deletedSidecars(p.cci)
+		assert.Check(t, cmp.DeepEqual(deleted, []string{"sidecar-new-1"}))
+		snapshots := filterByMethod(p.cci.Recorder.AllRequests(), "POST", "/api/v3/sidecar/snapshots")
+		assert.Check(t, cmp.Len(snapshots, 0))
+	})
+	t.Run("it fails on a new sidecar", func(t *testing.T) {
+		p := newSetupProject(t, twoCommands, "exit 1", nil)
+		result := binary.RunCLI(t, []string{"validate", "--parallel", "1"}, p.env, p.workDir)
+		assert.Check(t, cmp.Equal(result.ExitCode, 1), "stderr: %s", result.Stderr)
+		assert.Check(t, cmp.Contains(result.Stderr, "Error: .chunk/setup failed on sidecar sidecar-new-1 (exit status 1)."))
 	})
 }

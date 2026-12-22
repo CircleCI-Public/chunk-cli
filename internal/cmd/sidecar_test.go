@@ -297,6 +297,12 @@ func TestSidecarSetupError(t *testing.T) {
 	assert.Assert(t, ok)
 	assert.Equal(t, syncFailed.msg, "Could not sync files to the sidecar.")
 
+	setupErr := &sidecar.ChunkSetupError{SidecarID: "sidecar-1", Message: ".chunk/setup failed on sidecar sidecar-1 (exit status 1).", Hint: "Fix .chunk/setup and run again."}
+	failed, ok := errors.AsType[*userError](sidecarSetupError(ctx, fmt.Errorf("%w: %w", sidecar.ErrSync, setupErr), ""))
+	assert.Assert(t, ok)
+	assert.Check(t, cmp.Equal(failed.msg, setupErr.Message))
+	assert.Check(t, cmp.Equal(failed.suggestion, setupErr.Hint))
+
 	key, ok := errors.AsType[*userError](sidecarSetupError(ctx, fmt.Errorf("%w: generate key: permission denied", sidecar.ErrSSHKey), ""))
 	assert.Assert(t, ok)
 	assert.Equal(t, key.msg, "Could not prepare the SSH key.")

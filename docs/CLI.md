@@ -136,7 +136,7 @@ chunk
 │   │   --sidecar-id <id>           # Sidecar ID (defaults to active sidecar)
 │   │   --org-id <id>               # Organization ID (used when creating a new sidecar)
 │   │   --name <name>               # Sidecar name (used when creating a new sidecar)
-│   │   --skip-sync                 # Skip syncing files to the sidecar
+│   │   --skip-sync                 # Skip syncing files to the sidecar, and running .chunk/setup
 │   │   --force                     # Re-detect environment even if cached
 │   │   -e / --env KEY=VALUE        # Set env var in remote sidecar session (repeatable)
 │   │   --env-file <path>           # Env file to load (default: .env.local; pass a path to override)
@@ -592,7 +592,7 @@ chunk
   `cimg-base`, since factory's agents run as Claude Code on sidecars made
   from the snapshot. `--image` may name any
   image instead; bootstrap does not check it for Claude Code. It syncs the
-  project to `/home/user/<repo>`, runs the environment's setup steps, then
+  project to `/home/user/<repo>`, which runs its `.chunk/setup`, then runs the environment's setup steps, then
   snapshots the sidecar as `<repo>-<YYYY-MM-DD>-<HHMMSS>` (`--snapshot-name`
   picks another; a name the org already has is explained rather than left as a
   bare 409, and is looked for before the sidecar is made), records the

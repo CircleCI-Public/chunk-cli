@@ -2,12 +2,15 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/mutate"
+	"github.com/CircleCI-Public/chunk-cli/internal/sidecar"
 )
 
 func TestMutateParallelFlag(t *testing.T) {
@@ -58,4 +61,15 @@ func TestMutationScheduleErrorWrapsOtherErrors(t *testing.T) {
 	var userErr *userError
 	assert.Assert(t, !errors.As(err, &userErr))
 	assert.ErrorContains(t, err, "run: acquire sidecar: pool exhausted")
+}
+
+func TestMutationScheduleErrorNamesAFailedChunkSetup(t *testing.T) {
+	setupErr := &sidecar.ChunkSetupError{SidecarID: "sidecar-1", Message: ".chunk/setup failed on sidecar sidecar-1 (exit status 1).", Hint: "Fix .chunk/setup and run again."}
+
+	err := mutationScheduleError(fmt.Errorf("acquire sidecar: %w", setupErr), "task test")
+
+	var userErr *userError
+	assert.Assert(t, errors.As(err, &userErr))
+	assert.Check(t, cmp.Equal(userErr.msg, setupErr.Message))
+	assert.Check(t, cmp.Equal(userErr.suggestion, setupErr.Hint))
 }

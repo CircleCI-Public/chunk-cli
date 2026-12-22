@@ -62,6 +62,7 @@ func Provision(ctx context.Context, opts ProvisionOptions, env *envbuilder.Envir
 
 	ws := opts.Workspace
 	if opts.SkipSync {
+		warnChunkSetupSkipped(ctx, opts.Dir, opts.Status)
 		if ws == "" {
 			ws = savedWorkspace(ctx, sidecarID)
 		}

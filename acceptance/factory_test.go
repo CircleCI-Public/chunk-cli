@@ -446,6 +446,23 @@ func snapshotNames(t *testing.T, cci *fakes.FakeCircleCI) []string {
 	return names
 }
 
+func TestFactoryBootstrapTakesNoSnapshotWhenChunkSetupFails(t *testing.T) {
+	env, cci, workDir := sidecarImageProject(t)
+	cci.ExecResponse = &fakes.ExecResponse{CommandID: "cmd-1", Stdout: "running\n", ExitCode: 1}
+	err := os.WriteFile(filepath.Join(workDir, ".chunk", "setup"), []byte("exit 1\n"), 0o755)
+	assert.NilError(t, err)
+
+	result := binary.RunCLI(t, []string{"factory", "bootstrap"}, env, workDir)
+
+	assert.Check(t, cmp.Equal(result.ExitCode, 1), "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stderr, "Error: .chunk/setup failed on sidecar sidecar-new-1 (exit status 1)."))
+	assert.Check(t, cmp.Contains(result.Stderr, "Fix .chunk/setup and run again"))
+	snapshots := filterByMethod(cci.Recorder.AllRequests(), "POST", "/api/v3/sidecar/snapshots")
+	assert.Check(t, cmp.Len(snapshots, 0))
+	deleted := deletedSidecars(cci)
+	assert.Check(t, cmp.DeepEqual(deleted, []string{"sidecar-new-1"}))
+}
+
 func TestFactoryBootstrapNamesTheSnapshotAsAsked(t *testing.T) {
 	env, cci, workDir := sidecarImageProject(t)
 

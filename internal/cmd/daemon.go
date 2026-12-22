@@ -22,11 +22,12 @@ import (
 )
 
 // formatRunnerError is what a run inside the daemon prints for err: the message
-// and suggestion of an error about a named sidecar, the bare text of any other.
+// and suggestion of an error about a named sidecar or a failed .chunk/setup, the
+// bare text of any other.
 func formatRunnerError(err error) string {
 	if ue, ok := errors.AsType[*userError](err); ok {
 		switch ue.ErrorCode() {
-		case "sidecar.not_found", "sidecar.paused", "sidecar.out_of_date":
+		case "sidecar.not_found", "sidecar.paused", "sidecar.out_of_date", "sidecar.chunk_setup_failed":
 			return ui.FormatError(ue.UserMessage(), ue.Detail(), ue.Suggestion())
 		}
 	}

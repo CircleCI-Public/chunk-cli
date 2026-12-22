@@ -1232,7 +1232,7 @@ Example:
 	cmd.Flags().StringVar(&sidecarID, "sidecar-id", "", "Sidecar ID (defaults to active sidecar)")
 	cmd.Flags().StringVar(&orgID, "org-id", "", "Organization ID (used when creating a new sidecar)")
 	cmd.Flags().StringVar(&name, "name", "", "Sidecar name (used when creating a new sidecar)")
-	cmd.Flags().BoolVar(&skipSync, "skip-sync", false, "Skip syncing files to the sidecar")
+	cmd.Flags().BoolVar(&skipSync, "skip-sync", false, "Skip syncing files to the sidecar, and running .chunk/setup")
 	cmd.Flags().BoolVar(&force, "force", false, "Re-detect environment even if cached in .chunk/config.json")
 	cmd.Flags().StringArrayVarP(&envVarsFlag, "env", "e", nil, "KEY=VALUE pairs to set in remote sidecar session (repeatable)")
 	cmd.Flags().StringVar(&envFile, "env-file", defaultEnvFile, "Env file to load (default: .env.local; pass a path to override)")
@@ -1306,6 +1306,9 @@ func sidecarSetupError(ctx context.Context, err error, tokenSource string) error
 	}
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return err
+	}
+	if ue := chunkSetupUserError(err); ue != nil {
+		return ue
 	}
 	if ue := sshSessionError(err); ue != nil {
 		return ue
