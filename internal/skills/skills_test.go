@@ -34,7 +34,7 @@ func TestInstallAllAgents(t *testing.T) {
 		assert.NilError(t, os.MkdirAll(filepath.Join(home, dir), 0o755))
 	}
 
-	results := skills.Install(skills.ScopeUser, home)
+	results := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	assert.Equal(t, len(results), len(agentConfigDirs))
 
 	for _, r := range results {
@@ -62,7 +62,7 @@ func TestInstallSkipsAgentWithoutConfigDir(t *testing.T) {
 	// Only create .claude, not .agents or .config/opencode.
 	assert.NilError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o755))
 
-	results := skills.Install(skills.ScopeUser, home)
+	results := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	assert.Equal(t, len(results), len(agentConfigDirs))
 
 	var claude, codex, opencode skills.AgentInstallResult
@@ -99,7 +99,7 @@ func TestInstallOpencodeUserScopePath(t *testing.T) {
 	opencodeDir := filepath.Join(home, ".config", "opencode")
 	assert.NilError(t, os.MkdirAll(opencodeDir, 0o755))
 
-	results := skills.Install(skills.ScopeUser, home)
+	results := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	assert.Equal(t, len(results), len(agentConfigDirs))
 
 	var opencode skills.AgentInstallResult
@@ -131,7 +131,7 @@ func TestInstallOpencodeUserScopeHonoursXDGConfigHome(t *testing.T) {
 	opencodeDir := filepath.Join(xdg, "opencode")
 	assert.NilError(t, os.MkdirAll(opencodeDir, 0o755))
 
-	results := skills.Install(skills.ScopeUser, home)
+	results := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 
 	var opencode skills.AgentInstallResult
 	for _, r := range results {
@@ -153,7 +153,7 @@ func TestInstallOpencodeUserScopeHonoursXDGConfigHome(t *testing.T) {
 func TestInstallOpencodeProjectScopePath(t *testing.T) {
 	projectDir := t.TempDir()
 
-	results := skills.Install(skills.ScopeProject, projectDir)
+	results := skills.Install(skills.ScopeProject, projectDir, skills.AgentNames())
 
 	var opencode skills.AgentInstallResult
 	for _, r := range results {
@@ -177,11 +177,11 @@ func TestInstallIdempotent(t *testing.T) {
 	home := t.TempDir()
 	assert.NilError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o755))
 
-	results1 := skills.Install(skills.ScopeUser, home)
+	results1 := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	assert.Equal(t, len(results1[0].Installed), len(skillNames))
 
 	// Second install should report all up to date.
-	results2 := skills.Install(skills.ScopeUser, home)
+	results2 := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	assert.Equal(t, len(results2[0].Installed), 0, "should have no new installs")
 	assert.Equal(t, len(results2[0].Updated), 0, "should have no updates")
 }
@@ -191,13 +191,13 @@ func TestInstallDetectsOutdated(t *testing.T) {
 	assert.NilError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o755))
 
 	// First install.
-	skills.Install(skills.ScopeUser, home)
+	skills.Install(skills.ScopeUser, home, skills.AgentNames())
 
 	// Tamper with one skill file to make it outdated.
 	path := filepath.Join(home, ".claude", "skills", "chunk-review", "SKILL.md")
 	assert.NilError(t, os.WriteFile(path, []byte("old content"), 0o644))
 
-	results := skills.Install(skills.ScopeUser, home)
+	results := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	claude := results[0]
 	assert.Equal(t, len(claude.Installed), 0)
 	assert.Equal(t, len(claude.Updated), 1)
@@ -210,7 +210,7 @@ func TestInstallContentMatchesEmbedded(t *testing.T) {
 		assert.NilError(t, os.MkdirAll(filepath.Join(home, dir), 0o755))
 	}
 
-	skills.Install(skills.ScopeUser, home)
+	skills.Install(skills.ScopeUser, home, skills.AgentNames())
 
 	for _, name := range skillNames {
 		var reference []byte
@@ -232,7 +232,7 @@ func TestInstallProjectScope(t *testing.T) {
 	projectDir := t.TempDir()
 
 	// Project scope does not require pre-existing agent dirs.
-	results := skills.Install(skills.ScopeProject, projectDir)
+	results := skills.Install(skills.ScopeProject, projectDir, skills.AgentNames())
 	assert.Equal(t, len(results), len(agentConfigDirs))
 
 	for _, r := range results {
@@ -255,9 +255,9 @@ func TestInstallProjectScope(t *testing.T) {
 func TestInstallProjectScopeIdempotent(t *testing.T) {
 	projectDir := t.TempDir()
 
-	skills.Install(skills.ScopeProject, projectDir)
+	skills.Install(skills.ScopeProject, projectDir, skills.AgentNames())
 
-	results := skills.Install(skills.ScopeProject, projectDir)
+	results := skills.Install(skills.ScopeProject, projectDir, skills.AgentNames())
 	for _, r := range results {
 		assert.Equal(t, len(r.Installed), 0, "agent %s: should have no new installs on second run", r.Agent)
 		assert.Equal(t, len(r.Updated), 0, "agent %s: should have no updates on second run", r.Agent)
@@ -283,7 +283,7 @@ func TestStatusCurrent(t *testing.T) {
 	home := t.TempDir()
 	assert.NilError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o755))
 
-	skills.Install(skills.ScopeUser, home)
+	skills.Install(skills.ScopeUser, home, skills.AgentNames())
 
 	statuses := skills.Status(skills.ScopeUser, home)
 	var claude skills.AgentStatus
@@ -304,7 +304,7 @@ func TestStatusOutdated(t *testing.T) {
 	home := t.TempDir()
 	assert.NilError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o755))
 
-	skills.Install(skills.ScopeUser, home)
+	skills.Install(skills.ScopeUser, home, skills.AgentNames())
 
 	// Tamper with a skill.
 	path := filepath.Join(home, ".claude", "skills", "chunk-review", "SKILL.md")
@@ -410,7 +410,7 @@ func TestInstallSurfacesWriteErrors(t *testing.T) {
 	assert.NilError(t, os.MkdirAll(skillsDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(skillsDir, 0o755) })
 
-	results := skills.Install(skills.ScopeUser, home)
+	results := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	var claude skills.AgentInstallResult
 	for _, r := range results {
 		if r.Agent == "claude" {
@@ -436,7 +436,7 @@ func TestInstallSkipIfAbsentOnPermissionError(t *testing.T) {
 	assert.NilError(t, os.Chmod(home, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(home, 0o755) })
 
-	results := skills.Install(skills.ScopeUser, home)
+	results := skills.Install(skills.ScopeUser, home, skills.AgentNames())
 	for _, r := range results {
 		assert.Assert(t, r.Skipped,
 			"agent %s should be skipped when ConfigDir is inaccessible", r.Agent)

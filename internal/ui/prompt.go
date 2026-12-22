@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 
 	"charm.land/bubbles/v2/key"
 	"charm.land/huh/v2"
@@ -60,6 +61,27 @@ func selectField(label string, items []string, v *int) *huh.Select[int] {
 	return huh.NewSelect[int]().Title(label).Options(opts...).Value(v)
 }
 
+func multiSelectField(label string, items []string, v *[]int) *huh.MultiSelect[int] {
+	opts := make([]huh.Option[int], len(items))
+	for i, item := range items {
+		opts[i] = huh.NewOption(item, i)
+	}
+	return huh.NewMultiSelect[int]().Title(label).Options(opts...).
+		// huh takes the title's row out of the list's height; without this the
+		// last item is hidden.
+		Height(len(items) + 1).
+		Filterable(false).
+		// huh shows this in place of the key help whenever nothing is chosen,
+		// so it names the keys.
+		Validate(func(chosen []int) error {
+			if len(chosen) == 0 {
+				return errors.New("pick at least one: x or space toggles, enter confirms")
+			}
+			return nil
+		}).
+		Value(v)
+}
+
 func textField(label, placeholder string, v *string) *huh.Input {
 	return huh.NewInput().Title(label).Placeholder(placeholder).Value(v)
 }
@@ -101,6 +123,24 @@ func SelectFromList(label string, items []string) (int, error) {
 		return -1, err
 	}
 	return idx, nil
+}
+
+// MultiSelect presents a checklist and returns the chosen indexes, at least one.
+// The indexes in checked start selected.
+// Returns ErrCancelled if the user presses Ctrl+C or Esc.
+// Returns ErrNoTTY if stdin is not a terminal.
+func MultiSelect(label string, items []string, checked []int) ([]int, error) {
+	if err := requireTTY(); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no items to select from")
+	}
+	chosen := slices.Clone(checked)
+	if err := run(multiSelectField(label, items, &chosen)); err != nil {
+		return nil, err
+	}
+	return chosen, nil
 }
 
 // PromptText prompts for text input with an optional default value shown as placeholder.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"gotest.tools/v3/assert"
@@ -149,6 +150,84 @@ func TestSelectField(t *testing.T) {
 			assert.Check(t, cmp.ErrorIs(err, ErrCancelled))
 		})
 	}
+}
+
+func TestMultiSelectField(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		checked []int
+		in      string
+		want    []int
+		err     error
+	}{
+		{
+			name:    "enter keeps what starts checked",
+			checked: []int{0, 2},
+			in:      "\r",
+			want:    []int{0, 2},
+		},
+		{
+			name:    "x toggles",
+			checked: []int{0},
+			in:      "xjx\r",
+			want:    []int{1},
+		},
+		{
+			name: "enter with nothing checked keeps asking",
+			in:   "\rx\r",
+			want: []int{0},
+		},
+		{
+			name: "/ does not filter",
+			in:   "/jx\r",
+			want: []int{1},
+		},
+		{
+			name:    "esc cancels",
+			checked: []int{0},
+			in:      "\x1b",
+			err:     ErrCancelled,
+		},
+		{
+			name:    "ctrl+c cancels",
+			checked: []int{0},
+			in:      "\x03",
+			err:     ErrCancelled,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := tc.checked
+			err := runWith(multiSelectField("Pick", []string{"a", "b", "c"}, &v), tc.in, io.Discard)
+			if tc.err != nil {
+				assert.Check(t, cmp.ErrorIs(err, tc.err))
+				return
+			}
+			assert.NilError(t, err)
+			assert.Check(t, cmp.DeepEqual(v, tc.want))
+		})
+	}
+}
+
+func TestMultiSelectFieldDrawsEveryItem(t *testing.T) {
+	var v []int
+	f := huh.Field(multiSelectField("Pick", []string{"first", "second", "third"}, &v)).
+		WithTheme(huh.ThemeFunc(promptTheme)).
+		WithKeyMap(promptKeys())
+	f.Focus()
+	m, _ := f.Update(nil)
+	view := m.View()
+	for _, item := range []string{"first", "second", "third"} {
+		assert.Check(t, cmp.Contains(view, item))
+	}
+}
+
+// A checklist that opens with nothing checked opens on this text instead of the key help.
+func TestMultiSelectFieldNamesKeysWhenNothingChecked(t *testing.T) {
+	var v []int
+	form := newForm(multiSelectField("Pick", []string{"a", "b"}, &v)).WithWidth(80)
+	form.Init()
+	m, _ := form.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	assert.Check(t, cmp.Contains(m.View(), "pick at least one: x or space toggles, enter confirms"))
 }
 
 func TestTextField(t *testing.T) {

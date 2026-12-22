@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/skills"
@@ -136,14 +137,36 @@ type AgentInstallResult struct {
 	Errors    []string `json:"errors,omitempty"`
 }
 
-// Install installs all embedded skills for the given scope and base directory.
+// AgentNames lists the supported agents.
+func AgentNames() []string {
+	all := agents(ScopeProject, "")
+	names := make([]string, len(all))
+	for i, a := range all {
+		names[i] = a.Name
+	}
+	return names
+}
+
+// DetectedAgents lists the agents whose config directory exists.
+func DetectedAgents(scope Scope, baseDir string) []string {
+	var names []string
+	for _, a := range agents(scope, baseDir) {
+		if _, err := os.Stat(a.ConfigDir); err == nil {
+			names = append(names, a.Name)
+		}
+	}
+	return names
+}
+
+// Install installs all embedded skills for the named agents.
 // For ScopeUser, agents whose config dirs do not exist are skipped.
 // For ScopeProject, dirs are created as needed.
-func Install(scope Scope, baseDir string) []AgentInstallResult {
-	all := agents(scope, baseDir)
-	results := make([]AgentInstallResult, 0, len(all))
-	for _, agent := range all {
-		results = append(results, installForAgent(agent, All))
+func Install(scope Scope, baseDir string, agentNames []string) []AgentInstallResult {
+	results := make([]AgentInstallResult, 0, len(agentNames))
+	for _, agent := range agents(scope, baseDir) {
+		if slices.Contains(agentNames, agent.Name) {
+			results = append(results, installForAgent(agent, All))
+		}
 	}
 	return results
 }

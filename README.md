@@ -65,7 +65,7 @@ chunk validate --list       # list configured commands
 Chunk init will install skills for working with Chunk sidecars. After the init, start a claude session and run `/chunk-sidecar` and your agent will create a sidecar and configure it for use running tests and creating snapshots of good Chunk sidecars.
 
 ```bash
-# Install or update the agent skills (Claude Code, Codex, opencode)
+# Ask which agents to install for (Claude Code, Codex, opencode), then install or update the skills
 chunk skill install
 ```
 

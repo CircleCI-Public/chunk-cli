@@ -1,10 +1,14 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/internal/iostream"
@@ -29,17 +33,27 @@ func newSkillInstallCmd() *cobra.Command {
 	var jsonOut bool
 	var userScope bool
 	var projectScope bool
+	var agentFlag []string
 
 	cmd := &cobra.Command{
 		Use:   "install",
-		Short: "Install or update all skills into agent config directories",
+		Short: "Install or update all skills for the agents you choose",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			scope, baseDir, err := resolveScope(userScope, projectScope)
 			if err != nil {
 				return err
 			}
+			var agentNames []string
+			if cmd.Flags().Changed("agent") {
+				agentNames, err = checkAgents(agentFlag)
+			} else {
+				agentNames, err = chooseAgents(scope, baseDir, jsonOut)
+			}
+			if err != nil {
+				return err
+			}
 			io := iostream.FromCmd(cmd)
-			results := skills.Install(scope, baseDir)
+			results := skills.Install(scope, baseDir, agentNames)
 			if jsonOut {
 				if err := iostream.PrintJSON(io.Out, results); err != nil {
 					return err
@@ -79,8 +93,85 @@ func newSkillInstallCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output as JSON")
 	cmd.Flags().BoolVar(&userScope, "user", false, "Install into user-level agent config directories (~/.claude/skills, ~/.agents/skills, ~/.config/opencode/skills)")
 	cmd.Flags().BoolVar(&projectScope, "project", false, "Install into project-level agent config directories (.claude/skills, .agents/skills, .opencode/skills) [default]")
+	cmd.Flags().StringSliceVar(&agentFlag, "agent", nil,
+		"Agent to install for: "+strings.Join(skills.AgentNames(), ", ")+" (repeatable or comma-separated; required without a terminal)")
 
 	return cmd
+}
+
+// promptAgents asks which agents to install for. Swapped out in tests.
+var promptAgents = func(choices, detected []string) ([]string, error) {
+	if nonInteractive() || !term.IsTerminal(int(os.Stdin.Fd())) || ui.RequireStdoutTTY() != nil {
+		return nil, ui.ErrNoTTY
+	}
+	if len(choices) == 0 {
+		return nil, nil
+	}
+	var checked []int
+	for i, name := range choices {
+		if slices.Contains(detected, name) {
+			checked = append(checked, i)
+		}
+	}
+	chosen, err := ui.MultiSelect("Install skills for which agents?", choices, checked)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(chosen))
+	for i, idx := range chosen {
+		names[i] = choices[idx]
+	}
+	return names, nil
+}
+
+// chooseAgents asks which agents to install for, and fails when it cannot ask.
+func chooseAgents(scope skills.Scope, baseDir string, jsonOut bool) ([]string, error) {
+	detected := skills.DetectedAgents(scope, baseDir)
+	choices := skills.AgentNames()
+	if scope == skills.ScopeUser {
+		choices = detected // absent agents are skipped at user scope
+	}
+
+	var names []string
+	err := ui.ErrNoTTY // --json owns stdout, where the prompt would draw
+	if !jsonOut {
+		names, err = promptAgents(choices, detected)
+	}
+	switch {
+	case errors.Is(err, ui.ErrNoTTY):
+		return nil, newUserError("Cannot ask which agents to install for.").
+			withSuggestion("Pass --agent with one or more of: " + strings.Join(skills.AgentNames(), ", ") + ".").
+			withCode("command.invalid_args").
+			withExitCode(ExitBadArgs).
+			withoutDetail().
+			wrap(err)
+	case errors.Is(err, ui.ErrCancelled):
+		return nil, newUserError("No skills installed.").withoutDetail().wrap(err)
+	case err != nil:
+		return nil, fmt.Errorf("choose agents: %w", err)
+	}
+	if len(names) == 0 {
+		return skills.AgentNames(), nil // no agent is set up
+	}
+	return names, nil
+}
+
+// checkAgents rejects names given to --agent that are not supported agents.
+func checkAgents(names []string) ([]string, error) {
+	supported := skills.AgentNames()
+	if len(names) == 0 {
+		names = []string{""}
+	}
+	for _, name := range names {
+		if !slices.Contains(supported, name) {
+			return nil, newUserError(fmt.Sprintf("Unknown agent %q.", name)).
+				withSuggestion("Supported agents: " + strings.Join(supported, ", ") + ".").
+				withCode("command.invalid_args").
+				withExitCode(ExitBadArgs).
+				withoutDetail()
+		}
+	}
+	return names, nil
 }
 
 func newSkillListCmd() *cobra.Command {

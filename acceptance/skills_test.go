@@ -1,6 +1,7 @@
 package acceptance
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,7 @@ func TestSkillsInstall(t *testing.T) {
 	err := os.MkdirAll(claudeDir, 0o755)
 	assert.NilError(t, err)
 
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
 
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
@@ -60,7 +61,7 @@ func TestSkillsInstallSkipsUnavailableAgent(t *testing.T) {
 	claudeDir := filepath.Join(env.HomeDir, ".claude")
 	assert.NilError(t, os.MkdirAll(claudeDir, 0o755))
 
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude,codex"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0)
 
 	combined := result.Stdout + result.Stderr
@@ -78,10 +79,10 @@ func TestSkillsInstallUpToDate(t *testing.T) {
 	assert.NilError(t, os.MkdirAll(claudeDir, 0o755))
 
 	// First install.
-	binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
 
 	// Second install should show "up to date".
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0)
 
 	combined := result.Stdout + result.Stderr
@@ -131,7 +132,7 @@ func TestSkillsInstallCodexPath(t *testing.T) {
 	codexDir := filepath.Join(env.HomeDir, ".agents")
 	assert.NilError(t, os.MkdirAll(codexDir, 0o755))
 
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude,codex"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
 	combined := result.Stdout + result.Stderr
@@ -158,7 +159,7 @@ func TestSkillsInstallAllAgents(t *testing.T) {
 	assert.NilError(t, os.MkdirAll(codexDir, 0o755))
 	assert.NilError(t, os.MkdirAll(opencodeDir, 0o755))
 
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude,codex,opencode"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
 	combined := result.Stdout + result.Stderr
@@ -189,7 +190,7 @@ func TestSkillsInstallOpencodePath(t *testing.T) {
 	opencodeDir := filepath.Join(env.HomeDir, ".config", "opencode")
 	assert.NilError(t, os.MkdirAll(opencodeDir, 0o755))
 
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude,opencode"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
 	combined := result.Stdout + result.Stderr
@@ -210,7 +211,7 @@ func TestSkillsInstallProjectScopeOpencodePath(t *testing.T) {
 	env := testenv.NewTestEnv(t)
 	projectDir := t.TempDir()
 
-	result := binary.RunCLI(t, []string{"skill", "install", "--project"}, env, projectDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--project", "--agent", "opencode"}, env, projectDir)
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
 	// Project scope must use .opencode/skills, not .config/opencode/skills.
@@ -231,7 +232,7 @@ func TestSkillsInstallOutdatedUpdate(t *testing.T) {
 	assert.NilError(t, os.MkdirAll(claudeDir, 0o755))
 
 	// First install.
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0, "first install failed: %s", result.Stderr)
 
 	// Tamper with one skill file to make it outdated.
@@ -239,7 +240,7 @@ func TestSkillsInstallOutdatedUpdate(t *testing.T) {
 	assert.NilError(t, os.WriteFile(tampered, []byte("tampered content"), 0o644))
 
 	// Re-run install: should detect outdated and update.
-	result = binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result = binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0)
 
 	combined := result.Stdout + result.Stderr
@@ -261,7 +262,7 @@ func TestSkillsInstallNoAgentDirs(t *testing.T) {
 	env := testenv.NewTestEnv(t)
 
 	// Don't create .claude, .agents, or .config/opencode.
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude,codex,opencode"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0)
 
 	combined := result.Stdout + result.Stderr
@@ -305,7 +306,7 @@ func TestSkillsListStateLabels(t *testing.T) {
 		"expected codex agent in list output, got: %s", combined)
 
 	// Install skills.
-	result = binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result = binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0, "install failed: %s", result.Stderr)
 
 	// After install: skills should show "current".
@@ -332,7 +333,7 @@ func TestSkillsListMixedStates(t *testing.T) {
 	assert.NilError(t, os.MkdirAll(claudeDir, 0o755))
 
 	// Install all skills first.
-	result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
 	assert.Equal(t, result.ExitCode, 0, "install failed: %s", result.Stderr)
 
 	// Tamper one skill to make it outdated.
@@ -360,7 +361,7 @@ func TestSkillsInstallDefaultScopeIsProject(t *testing.T) {
 	projectDir := t.TempDir()
 
 	// No --scope flag: should behave identically to --scope project.
-	result := binary.RunCLI(t, []string{"skill", "install"}, env, projectDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--agent", "claude"}, env, projectDir)
 
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
@@ -381,7 +382,7 @@ func TestSkillsInstallProjectScope(t *testing.T) {
 	projectDir := t.TempDir()
 
 	// Project scope requires no pre-existing agent dirs.
-	result := binary.RunCLI(t, []string{"skill", "install", "--project"}, env, projectDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--project", "--agent", "claude"}, env, projectDir)
 
 	assert.Equal(t, result.ExitCode, 0, "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
 
@@ -407,10 +408,10 @@ func TestSkillsInstallProjectScopeUpToDate(t *testing.T) {
 	projectDir := t.TempDir()
 
 	// First install.
-	binary.RunCLI(t, []string{"skill", "install", "--project"}, env, projectDir)
+	binary.RunCLI(t, []string{"skill", "install", "--project", "--agent", "claude"}, env, projectDir)
 
 	// Second install should show "up to date".
-	result := binary.RunCLI(t, []string{"skill", "install", "--project"}, env, projectDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--project", "--agent", "claude"}, env, projectDir)
 	assert.Equal(t, result.ExitCode, 0)
 
 	combined := result.Stdout + result.Stderr
@@ -425,10 +426,10 @@ func TestSkillsInstallProjectScopeNotIsolatedFromUserScope(t *testing.T) {
 	// Install user-scope into home dir.
 	claudeDir := filepath.Join(env.HomeDir, ".claude")
 	assert.NilError(t, os.MkdirAll(claudeDir, 0o755))
-	binary.RunCLI(t, []string{"skill", "install", "--user"}, env, env.HomeDir)
+	binary.RunCLI(t, []string{"skill", "install", "--user", "--agent", "claude"}, env, env.HomeDir)
 
 	// Install project-scope from a different dir.
-	result := binary.RunCLI(t, []string{"skill", "install", "--project"}, env, projectDir)
+	result := binary.RunCLI(t, []string{"skill", "install", "--project", "--agent", "claude"}, env, projectDir)
 	assert.Equal(t, result.ExitCode, 0, "project-scope install failed: %s", result.Stderr)
 
 	// Both locations should have skills.
@@ -458,7 +459,7 @@ func TestSkillsListProjectScope(t *testing.T) {
 		"expected 'missing' state before project-scope install, got: %s", combined)
 
 	// Install and re-list.
-	binary.RunCLI(t, []string{"skill", "install", "--project"}, env, projectDir)
+	binary.RunCLI(t, []string{"skill", "install", "--project", "--agent", "claude"}, env, projectDir)
 
 	result = binary.RunCLI(t, []string{"skill", "list", "--project"}, env, projectDir)
 	assert.Equal(t, result.ExitCode, 0)
@@ -509,7 +510,7 @@ func TestSkillsListNoFlagsDefaultsToProjectScope(t *testing.T) {
 		"expected claude agent in list output, got: %s", combined)
 
 	// Install skills into the project dir using --project, then re-list with no flags.
-	result = binary.RunCLI(t, []string{"skill", "install", "--project"}, env, projectDir)
+	result = binary.RunCLI(t, []string{"skill", "install", "--project", "--agent", "claude"}, env, projectDir)
 	assert.Equal(t, result.ExitCode, 0, "project install failed: %s", result.Stderr)
 
 	result = binary.RunCLI(t, []string{"skill", "list"}, env, projectDir)
@@ -524,4 +525,129 @@ func TestSkillsListNoFlagsDefaultsToProjectScope(t *testing.T) {
 	_, err := os.Stat(filepath.Join(env.HomeDir, ".claude", "skills"))
 	assert.Assert(t, os.IsNotExist(err),
 		"default list should not have touched user home skills dir")
+}
+
+func TestSkillsInstallAgentFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantDirs []string
+		wantExit int
+		wantErr  string
+	}{
+		{
+			name:     "only the named agent",
+			args:     []string{"--agent", "codex"},
+			wantDirs: []string{".agents"},
+		},
+		{
+			name:     "comma-separated and repeated",
+			args:     []string{"--agent", "claude,claude", "--agent", "opencode"},
+			wantDirs: []string{".claude", ".opencode"},
+		},
+		{
+			name:     "unknown agent",
+			args:     []string{"--agent", "claude,cursor"},
+			wantExit: 2,
+			wantErr:  `Unknown agent "cursor".`,
+		},
+		{
+			name:     "empty value",
+			args:     []string{"--agent", ""},
+			wantExit: 2,
+			wantErr:  "Supported agents: claude, codex, opencode.",
+		},
+		{
+			name:     "no flag and no terminal",
+			wantExit: 2,
+			wantErr:  "Pass --agent with one or more of: claude, codex, opencode.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.NewTestEnv(t)
+			projectDir := t.TempDir()
+
+			result := binary.RunCLI(t, append([]string{"skill", "install"}, tc.args...), env, projectDir)
+			assert.Check(t, cmp.Equal(result.ExitCode, tc.wantExit), "stdout: %s\nstderr: %s", result.Stdout, result.Stderr)
+			assert.Check(t, cmp.Contains(result.Stderr, tc.wantErr))
+
+			entries, err := os.ReadDir(projectDir)
+			assert.NilError(t, err)
+			var dirs []string
+			for _, e := range entries {
+				dirs = append(dirs, e.Name())
+			}
+			assert.Check(t, cmp.DeepEqual(dirs, tc.wantDirs))
+			for _, dir := range tc.wantDirs {
+				_, err := os.Stat(filepath.Join(projectDir, dir, "skills", "chunk-review", "SKILL.md"))
+				assert.Check(t, err)
+			}
+		})
+	}
+}
+
+func TestSkillsInstallLeavesOtherAgentsAlone(t *testing.T) {
+	env := testenv.NewTestEnv(t)
+	projectDir := t.TempDir()
+
+	result := binary.RunCLI(t, []string{"skill", "install", "--agent", "claude"}, env, projectDir)
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	edited := filepath.Join(projectDir, ".claude", "skills", "chunk-review", "SKILL.md")
+	err := os.WriteFile(edited, []byte("edited"), 0o644)
+	assert.NilError(t, err)
+
+	result = binary.RunCLI(t, []string{"skill", "install", "--agent", "codex"}, env, projectDir)
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+	assert.Check(t, cmp.Contains(result.Stdout, "codex: installed chunk-review"))
+	assert.Check(t, !strings.Contains(result.Stdout, "claude:"), result.Stdout)
+	got, err := os.ReadFile(edited)
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Equal(string(got), "edited"))
+}
+
+func TestSkillsInstallAgentFlagJSON(t *testing.T) {
+	env := testenv.NewTestEnv(t)
+
+	result := binary.RunCLI(t, []string{"skill", "install", "--json", "--agent", "codex"}, env, t.TempDir())
+	assert.Equal(t, result.ExitCode, 0, "stderr: %s", result.Stderr)
+
+	var got []map[string]any
+	err := json.Unmarshal([]byte(result.Stdout), &got)
+	assert.NilError(t, err, result.Stdout)
+	assert.Assert(t, cmp.Len(got, 1))
+	assert.Check(t, cmp.Equal(got[0]["agent"], "codex"))
+	assert.Check(t, cmp.Equal(got[0]["skipped"], false))
+	assert.Check(t, cmp.Contains(got[0]["installed"], "chunk-review"))
+	assert.Check(t, cmp.Len(got[0]["updated"], 0))
+}
+
+func TestSkillsInstallUserScopeNeedsAgentFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		existing []string
+	}{
+		{
+			name:     "claude set up",
+			existing: []string{".claude"},
+		},
+		{
+			name: "no agent set up",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.NewTestEnv(t)
+			for _, dir := range tc.existing {
+				err := os.MkdirAll(filepath.Join(env.HomeDir, dir), 0o755)
+				assert.NilError(t, err)
+			}
+
+			result := binary.RunCLI(t, []string{"skill", "install", "--user"}, env, t.TempDir())
+			assert.Check(t, cmp.Equal(result.ExitCode, 2), "stdout: %s", result.Stdout)
+			assert.Check(t, cmp.Contains(result.Stderr, "Pass --agent with one or more of: claude, codex, opencode."))
+			for _, dir := range []string{".claude", ".agents", filepath.Join(".config", "opencode")} {
+				_, err := os.Stat(filepath.Join(env.HomeDir, dir, "skills"))
+				assert.Check(t, os.IsNotExist(err), "%s/skills was written", dir)
+			}
+		})
+	}
 }
