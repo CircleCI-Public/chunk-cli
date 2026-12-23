@@ -371,10 +371,10 @@ func TestCtrlCQuitsFromAPlan(t *testing.T) {
 		return ok
 	}
 	plan := "# Upload retries\n\n## 1. Outcome\n\nRetry transient failures."
-	open := func(t *testing.T) Model {
+	openAs := func(t *testing.T, id, title string) Model {
 		m := sized(New().WithConnection(chunkd.Connection{}).
 			WithPlans(t.Context(), "/src/chunk-cli", (&fakePlans{plan: plan}).planner).WithFlowList(flowList(t)))
-		next, cmd := m.Update(flowlist.OpenMsg{ID: "uploads", Title: "uploads"})
+		next, cmd := m.Update(flowlist.OpenMsg{ID: id, Title: title})
 		m = next.(Model)
 		if cmd != nil {
 			m = deliver(t, m, cmd)
@@ -382,6 +382,7 @@ func TestCtrlCQuitsFromAPlan(t *testing.T) {
 		assert.Assert(t, m.planOpen)
 		return deliver(t, m, workspaceCmd(m.planKey, m.planScreen.Poll()))
 	}
+	open := func(t *testing.T) Model { return openAs(t, "uploads", "uploads") }
 
 	t.Run("from a plan", func(t *testing.T) {
 		m := open(t)
@@ -395,7 +396,9 @@ func TestCtrlCQuitsFromAPlan(t *testing.T) {
 		m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 		m, cmd := pressKey(m, ctrlC)
 		assert.Check(t, !isQuit(cmd), "ctrl+c quit at once")
-		assert.Check(t, cmp.Contains(screen(m), "have unsent input. Press ctrl+c again"), screen(m))
+		assert.Check(t, cmp.Contains(screen(m), "Unsent input in 1 plan (enter on one opens it)"), screen(m))
+		assert.Check(t, cmp.Contains(screen(m), "Press ctrl+c again to discard it and quit"), screen(m))
+		assert.Check(t, cmp.Contains(screen(m), "• uploads: 1 unsent comment"), screen(m))
 		_, cmd = pressKey(m, ctrlC)
 		assert.Check(t, isQuit(cmd), "a second ctrl+c did not quit")
 	})
@@ -418,7 +421,50 @@ func TestCtrlCQuitsFromAPlan(t *testing.T) {
 		m = typeInto(m, "half typed")
 		m, cmd := pressKey(m, ctrlC)
 		assert.Check(t, !isQuit(cmd), "ctrl+c quit at once")
-		assert.Check(t, cmp.Contains(screen(m), "have unsent input"), screen(m))
+		assert.Check(t, cmp.Contains(screen(m), "• uploads: 1 unsent comment"), screen(m))
+	})
+	t.Run("with an unsent request", func(t *testing.T) {
+		m := sized(New().WithConnection(chunkd.Connection{}).
+			WithPlans(t.Context(), "/src/chunk-cli", (&fakePlans{}).planner).WithFlowList(flowList(t)))
+		next, cmd := m.Update(flowlist.NewMsg{})
+		m = deliver(t, next.(Model), cmd)
+		newKey := m.planKey
+		m = typeInto(m, "retry-uploads")
+		m, cmd = pressKey(m, ctrlC)
+		assert.Check(t, !isQuit(cmd), "ctrl+c quit at once")
+		assert.Check(t, cmp.Contains(screen(m), "• New plan (n opens it): unsent request"), screen(m))
+		m, cmd = pressKey(m, tea.KeyPressMsg{Code: 'n', Text: "n"})
+		if cmd != nil {
+			m = deliver(t, m, cmd)
+		}
+		assert.Check(t, m.planOpen)
+		assert.Check(t, m.planKey == newKey, "planKey %v, want %v", m.planKey, newKey)
+		assert.Check(t, !strings.Contains(screen(m), "Unsent input"), screen(m))
+	})
+	t.Run("titles are cleaned", func(t *testing.T) {
+		for _, c := range []struct {
+			name, title, want string
+		}{
+			{
+				name:  "empty title",
+				title: "",
+				want:  "• Untitled plan: 1 unsent comment",
+			},
+			{
+				name:  "title with a newline",
+				title: "two\nlines",
+				want:  "• two lines: 1 unsent comment",
+			},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				m := openAs(t, "x", c.title)
+				m, _ = pressKey(m, tea.KeyPressMsg{Code: 'c', Text: "c"})
+				m = typeInto(m, "unsent note")
+				m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+				m, _ = pressKey(m, ctrlC)
+				assert.Check(t, cmp.Contains(screen(m), c.want), screen(m))
+			})
+		}
 	})
 }
 
@@ -583,7 +629,10 @@ func TestSwitchingPlansKeepsDraftsAndRoutesBackgroundResults(t *testing.T) {
 	next, cmd := m.Update(flowlist.QuitMsg{})
 	m = next.(Model)
 	assert.Assert(t, cmd == nil)
-	assert.Assert(t, strings.Contains(screen(m), "2 plan workspace(s) have unsent input"), screen(m))
+	assert.Check(t, cmp.Contains(screen(m), "Unsent input in 2 plans (enter on one opens it)"), screen(m))
+	assert.Check(t, cmp.Contains(screen(m), "• uploads: 1 unsent comment"), screen(m))
+	assert.Check(t, cmp.Contains(screen(m), "• cache: 1 unsent comment"), screen(m))
+	assert.Check(t, strings.Index(screen(m), "• uploads:") < strings.Index(screen(m), "• cache:"), screen(m))
 	m, cmd = pressKey(m, tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	_, quits := cmd().(tea.QuitMsg)
 	assert.Assert(t, quits)

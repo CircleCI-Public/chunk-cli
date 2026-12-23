@@ -380,7 +380,7 @@ be stopped with `S` (after a `y`), which releases the worker's claim; the plan
 stays where it is, and `R` claims it again. `x` ends a plan, and stops its
 build with it.
 `esc` goes back to your plans with the plan kept. Quitting with a request or
-comments still unsent in any plan asks for a second `ctrl+c`.
+comments still unsent in any plan asks for a second `ctrl+c`, and names those plans (`n` reopens an uncreated one).
 `chunk factory plan` opens the same screen on its own: type a title and a
 request (`chunk factory plan "<request>"` fills the request in), press
 `Enter` to create the plan and hand it to your worker, comment on the plan as it

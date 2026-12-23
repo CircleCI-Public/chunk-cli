@@ -95,8 +95,8 @@ func (m Model) Panes() (list, preview image.Rectangle) {
 	return m.layout(len(m.footerLines()))
 }
 
-// footerLines is the help bar, then the host's note and a list error, each
-// on a line of its own. What resuming does is the host's to show: ResumeLine.
+// footerLines is the help bar, then each line of the host's note, then a list error, each
+// on a row of its own. What resuming does is the host's to show: ResumeLine.
 func (m Model) footerLines() []string {
 	bar := theme.Help(m.styles, m.width-2).View(m.keys())
 	rows := []string{"  " + bar}
@@ -104,7 +104,9 @@ func (m Model) footerLines() []string {
 		rows[0] = "  " + m.styles.Emphasis.Render("Delete this plan, its comments and its flow? ") + "y / n"
 	}
 	if m.note != "" {
-		rows = append(rows, "  "+m.styles.Muted.Render(m.note))
+		for _, line := range strings.Split(m.note, "\n") {
+			rows = append(rows, "  "+m.styles.Muted.Render(line))
+		}
 	}
 	if m.listErr != nil {
 		note := "flows unavailable"

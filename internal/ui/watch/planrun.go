@@ -3,6 +3,9 @@ package watch
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
@@ -403,15 +406,27 @@ func (m Model) forceQuit() (Model, tea.Cmd) {
 }
 
 func (m Model) quitWithPlans() (Model, tea.Cmd) {
-	count := 0
-	for _, ws := range m.planWorkspaces {
-		if ws.screen.Unsent() != "" {
-			count++
+	var lines []string
+	for _, key := range slices.Sorted(maps.Keys(m.planWorkspaces)) {
+		ws := m.planWorkspaces[key]
+		what := ws.screen.Unsent()
+		if what == "" {
+			continue
 		}
+		name := strings.Join(strings.Fields(ws.screen.Title()), " ")
+		if name == "" {
+			name = "Untitled plan"
+		}
+		if ws.store.ID() == "" {
+			name += " (n opens it)"
+		}
+		lines = append(lines, "• "+name+": "+what)
 	}
-	if count > 0 && !m.confirmPlanQuit {
+	if len(lines) > 0 && !m.confirmPlanQuit {
 		m.confirmPlanQuit = true
-		m.note = fmt.Sprintf("%d plan workspace(s) have unsent input. Press ctrl+c again to discard it and quit; any other key keeps it.", count)
+		head := fmt.Sprintf("Unsent input in %d plan%s (enter on one opens it). Press ctrl+c again to discard it and quit; any other key keeps it.",
+			len(lines), plural(len(lines)))
+		m.note = strings.Join(append([]string{head}, lines...), "\n")
 		return m, nil
 	}
 	return m, tea.Quit

@@ -453,13 +453,14 @@ func TestQuittingLeavesTheChatRunning(t *testing.T) {
 		m := openChat(t, withUnsentComment(t, &fakeChat{}))
 		m, _ = pressKey(m, ctrlC)
 		assert.Check(t, m.confirmPlanQuit && m.flowsOpen && m.chatShown && !m.chatFocused)
-		assert.Check(t, cmp.Contains(screen(m), "unsent input"))
+		assert.Check(t, cmp.Contains(screen(m), "Unsent input"))
 	})
 	t.Run("with unsent input, narrow", func(t *testing.T) {
 		m := openChat(t, resized(withUnsentComment(t, &fakeChat{}), 90))
 		m, _ = pressKey(m, ctrlC)
 		assert.Check(t, !m.chatShown && m.confirmPlanQuit && m.flowsOpen)
-		assert.Check(t, cmp.Contains(screen(m), "unsent input"))
+		assert.Check(t, cmp.Contains(screen(m), "Unsent input"))
+		assert.Check(t, cmp.Contains(screen(m), "(enter on one opens it)"))
 	})
 	t.Run("beside the screen", func(t *testing.T) {
 		c := &fakeChat{}
