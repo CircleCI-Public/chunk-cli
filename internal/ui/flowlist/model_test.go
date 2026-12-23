@@ -1744,7 +1744,7 @@ func TestGroupsAndRows(t *testing.T) {
 					for _, not := range []string{"preview", "Markdown heading", "Please clarify"} {
 						assert.Check(t, !strings.Contains(text, not), "%q shows at width 50:\n%s", not, text)
 					}
-					assert.Check(t, cmp.Contains(lines[len(lines)-2], "n new plan"))
+					assert.Check(t, cmp.Contains(lines[len(lines)-3], "n new plan"))
 					assert.Check(t, !strings.Contains(text, "runs"), "the help names runs:\n%s", text)
 				}
 				if size.Width >= 80 && size.Height > 2 {
@@ -1754,8 +1754,19 @@ func TestGroupsAndRows(t *testing.T) {
 					for _, not := range []string{"RESOLVED SECRET", "# Markdown", "**Plan prose**"} {
 						assert.Check(t, !strings.Contains(text, not), "%q shows in the preview:\n%s", not, text)
 					}
-					assert.Check(t, cmp.Contains(lines[len(lines)-2], "q quit"))
-					assert.Check(t, cmp.Contains(lines[len(lines)-1], "Unsent draft"))
+					assert.Check(t, cmp.Contains(lines[len(lines)-3], "q quit"))
+				}
+				if size.Width == 50 || (size.Width >= 80 && size.Height > 2) {
+					assert.Check(t, cmp.Contains(lines[len(lines)-2], "Unsent draft"))
+					assert.Check(t, cmp.Contains(lines[len(lines)-1], "unsafe"))
+					assert.Check(t, !strings.Contains(lines[len(lines)-1], "\x1b[2J"))
+				}
+				if size.Width >= 80 && size.Height > 2 {
+					d.m = d.m.WithNote("a\n\n b ")
+					lines := strings.Split(d.content(), "\n")
+					assert.Check(t, cmp.Equal(strings.TrimSpace(lines[len(lines)-2]), "a"))
+					assert.Check(t, cmp.Equal(strings.TrimSpace(lines[len(lines)-1]), "b"))
+					assert.Check(t, cmp.Contains(lines[len(lines)-3], "q quit"))
 				}
 			}
 		}

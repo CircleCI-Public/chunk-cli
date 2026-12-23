@@ -210,10 +210,16 @@ func (m Model) WithWorkers(read func(ctx context.Context, flowID string) (*plan.
 // Init requests the first list. Polling starts when that request finishes.
 func (m Model) Init() tea.Cmd { return m.Refresh() }
 
-// WithNote sets the host's note, a line under the help bar. An empty note
-// clears it.
+// WithNote sets the host's note, lines under the help bar, one per line of
+// note. An empty note clears it.
 func (m Model) WithNote(note string) Model {
-	m.note = oneLine(note)
+	var lines []string
+	for _, line := range strings.Split(note, "\n") {
+		if line = oneLine(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	m.note = strings.Join(lines, "\n")
 	return m
 }
 
