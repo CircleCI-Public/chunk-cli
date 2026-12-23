@@ -334,7 +334,7 @@ func TestRenderLinesIsStableAcrossGoldmarkReleases(t *testing.T) {
 			md: "## Heading with `code` and *em* ##\n" +
 				"\n" +
 				"# [l](/u) ###\n",
-			want: "  ## Heading with \u00a0code\u00a0 and em\n" +
+			want: "  ## Heading with code and em\n" +
 				"\n" +
 				"   l /u",
 		},
@@ -866,7 +866,7 @@ func TestRenderLinesIsStableAcrossGoldmarkReleases(t *testing.T) {
 				"**a *b***\n" +
 				"\n" +
 				"*foo**bar**baz*\n",
-			want: "  em strong both em strong del \u00a0code\u00a0 \u00a0co`de\u00a0\n" +
+			want: "  em strong both em strong del code co`de\n" +
 				"\n" +
 				"  a b c and a b c and abc and snake_case_word and 234\n" +
 				"\n" +
@@ -951,7 +951,7 @@ func TestRenderLinesIsStableAcrossGoldmarkReleases(t *testing.T) {
 				"\n" +
 				"  ### Unit 1: parser\n" +
 				"\n" +
-				"  • Add \u00a0Parse\u00a0.\n" +
+				"  • Add Parse.\n" +
 				"  • Test it.\n" +
 				"    • nested\n" +
 				"\n" +

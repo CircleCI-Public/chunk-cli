@@ -6784,6 +6784,69 @@ func TestPaintsBackground(t *testing.T) {
 	}
 }
 
+// lineWith returns the first line of s whose text, without escape sequences,
+// contains sub.
+func lineWith(t *testing.T, s, sub string) string {
+	t.Helper()
+	for _, l := range strings.Split(s, "\n") {
+		if strings.Contains(ansi.Strip(l), sub) {
+			return l
+		}
+	}
+	t.Fatalf("no line contains %q in:\n%s", sub, ansi.Strip(s))
+	return ""
+}
+
+// Inline code on paragraphs and list items is green and has no ground of its
+// own, so it does not look like a piece of the selection. On the selected
+// block, the block's ground carries on after the span.
+func TestInlineCodeHasOnlyAForeground(t *testing.T) {
+	t.Parallel()
+	const text = "## 1. Outcome\n\nDone.\n\n## 2. Design\n\n`Parse` runs in `main` and `New`.\n\n* Add `Parse`.\n"
+	for _, dark := range []bool{true, false} {
+		store := newFakeStore()
+		store.TextV = text
+		m := New(context.Background(), store, "plan it").WithTerminal(dark, false)
+		m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+		m = startPlan(t, m, "Plan")
+		m = refreshed(t, m)
+
+		code := func(s string) string { return fgSeq(m.green()) + s + "\x1b[m" }
+		para := lineWith(t, m.Content(), "runs in")
+		assert.Check(t, cmp.Contains(para, code("Parse")+" runs in "+code("main")+" and "+code("New")+"."), "dark=%v: %q", dark, para)
+		item := lineWith(t, m.Content(), "Add ")
+		assert.Check(t, cmp.Contains(item, "Add "+code("Parse")+"."), "dark=%v: %q", dark, item)
+
+		// Give the keyboard to the plan, then move the cursor onto the paragraph.
+		m = drive(t, m, press("tab"))
+		for i := 0; !strings.Contains(lineWith(t, m.Content(), "runs in"), bgSeq(m.raised())); i++ {
+			if i >= 10 {
+				t.Fatalf("dark=%v: the cursor never reached the paragraph", dark)
+			}
+			m = drive(t, m, press("down"))
+		}
+		para = lineWith(t, m.Content(), "runs in")
+		assert.Check(t, cmp.Contains(para, code("Parse")+bgSeq(m.raised())+" runs in "), "dark=%v: the ground does not carry on after the span: %q", dark, para)
+	}
+}
+
+// A code span at the end of a wrapped line wraps like any other word: it
+// stays whole, with no padding on either side.
+func TestInlineCodeWrapsLikeAWord(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.TextV = "## 1. Outcome\n\nDone.\n\n## 2. Design\n\nThe screen calls the parser it has, which is `Parse`, and then it draws the plan.\n"
+	m := New(context.Background(), store, "plan it").WithTerminal(true, false)
+	m = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 40})
+	m = startPlan(t, m, "Plan")
+	m = refreshed(t, m)
+
+	first := lineWith(t, m.Content(), "which is")
+	assert.Check(t, cmp.Contains(first, "which is "+fgSeq(m.green())+"Parse\x1b[m,"), "%q", first)
+	next := ansi.Strip(lineWith(t, m.Content(), "then it"))
+	assert.Check(t, cmp.Contains(next, "│   and then it draws the plan."), "%q", next)
+}
+
 func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
 	t.Parallel()
 	nonANSI := regexp.MustCompile(`\x1b\[(?:[0-9]+;)*[34]8;[25];`)

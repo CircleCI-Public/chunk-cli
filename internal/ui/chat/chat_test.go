@@ -695,11 +695,21 @@ func TestClosingTheChatDropsTheSelectionAndTheNote(t *testing.T) {
 func TestRenderMarkdownUsesOnlyTheANSIPalette(t *testing.T) {
 	const sample = "# Title\n\n## Section\n\n###### Small\n\nText with `code` and a [link](https://example.com) and ![img](https://example.com/i.png).\n\n---\n\n```go\n// note\nfunc f() string { return \"s\" + 1 }\n```\n"
 	nonANSI := regexp.MustCompile(`\x1b\[(?:[0-9]+;)*[34]8;[25];`)
+	bg := regexp.MustCompile(`\x1b\[(?:[0-9]+;)*(?:4[0-8]|10[0-7])(?:;[0-9]+)*m`)
 	for _, dark := range []bool{true, false} {
 		out := RenderMarkdown(sample, dark, 80)
 		assert.Check(t, !nonANSI.MatchString(out), "dark=%v: %q", dark, nonANSI.FindString(out))
 		assert.Check(t, cmp.Contains(out, "\x1b[34m"), "dark=%v: keyword not ANSI 4", dark)
 		assert.Check(t, cmp.Contains(out, "\x1b[32m"), "dark=%v: string not ANSI 2", dark)
+		var line string
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, "Text with") {
+				line = l
+				break
+			}
+		}
+		assert.Check(t, cmp.Contains(ansi.Strip(line), "Text with code and"), "dark=%v: inline code is padded: %q", dark, line)
+		assert.Check(t, !bg.MatchString(line), "dark=%v: inline code has a background: %q", dark, line)
 	}
 }
 

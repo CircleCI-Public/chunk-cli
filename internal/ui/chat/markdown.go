@@ -34,7 +34,8 @@ func markdownStyle(dark bool) ansi.StyleConfig {
 	s.LinkText.Color = hex("6")
 	s.Image.Color = hex("5")
 	s.ImageText.Color = hex("8")
-	s.Code.Color, s.Code.BackgroundColor = hex("1"), ld("7", "0")
+	s.Code.Color, s.Code.BackgroundColor = hex("1"), nil
+	s.Code.Prefix, s.Code.Suffix = "", ""
 	s.CodeBlock.Color = nil
 
 	// Hex values are chroma's terminal16 table, so each maps to its ANSI index.
