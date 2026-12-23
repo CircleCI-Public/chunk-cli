@@ -243,9 +243,9 @@ func (m Model) codeCard(lang string, code []string, w int) []string {
 		head = m.style(m.faint()).Render(lang)
 	}
 	rows := []string{head}
-	for _, l := range code {
-		l = strings.ReplaceAll(l, "\t", "    ")
-		for _, part := range strings.Split(ansi.Hardwrap(l, max(w-2, 1), true), "\n") {
+	for _, l := range m.highlight(lang, code) {
+		parts := carryStyle(strings.Split(ansi.Hardwrap(l, max(w-2, 1), true), "\n"))
+		for _, part := range parts {
 			rows = append(rows, fg.Render(part))
 		}
 	}

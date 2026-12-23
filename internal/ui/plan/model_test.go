@@ -7523,3 +7523,85 @@ func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
 		assert.Check(t, paintsBackground(raw), "dark=%v: no block keeps a ground of its own", dark)
 	}
 }
+
+// Fenced code is colored by language with the ANSI-16 palette; text that has
+// no lexer stays plain.
+func TestCodeBlocksAreHighlighted(t *testing.T) {
+	t.Parallel()
+	const blocks = "\n\n```go\n// Parse reads s.\nfunc Parse(s string) (int, error) {\n\treturn strconv.Atoi(s)\n}\n```" +
+		"\n\n* Add it:\n\n  ```go\n  var n int\n  ```" +
+		"\n\n```text\nfunc plain() {}\n```" +
+		"\n\n```go title=x\nvar y int\n```"
+	for _, dark := range []bool{true, false} {
+		store := newFakeStore()
+		store.TextV = twoParts + blocks
+		m := New(context.Background(), store, "plan it").WithTerminal(dark, false)
+		m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 80})
+		m = startPlan(t, m, "Plan")
+		m = refreshed(t, m)
+		out := m.Content()
+
+		kw, ty, cm := fgSeq(m.hue("4", "4")), fgSeq(m.hue("6", "6")), fgSeq(m.hue("8", "8"))
+		fn := lineWith(t, out, "func Parse")
+		assert.Check(t, cmp.Contains(fn, kw+"func"), "dark=%v: %q", dark, fn)
+		assert.Check(t, cmp.Contains(fn, fgSeq(m.green())+"Parse"), "dark=%v: %q", dark, fn)
+		assert.Check(t, cmp.Contains(fn, ty+"string"), "dark=%v: %q", dark, fn)
+		com := lineWith(t, out, "// Parse reads s.")
+		assert.Check(t, cmp.Contains(com, cm+"// Parse reads s."), "dark=%v: %q", dark, com)
+		assert.Check(t, cmp.Contains(lineWith(t, out, "strconv"), fgSeq(m.green())+"Atoi"), "dark=%v", dark)
+		vn := lineWith(t, out, "var n")
+		assert.Check(t, cmp.Contains(vn, kw+"var"), "dark=%v: %q", dark, vn)
+		assert.Check(t, cmp.Contains(vn, ty+"int"), "dark=%v: %q", dark, vn)
+		pl := lineWith(t, out, "func plain")
+		assert.Check(t, cmp.Contains(pl, "func plain() {}"), "dark=%v: %q", dark, pl)
+		assert.Check(t, !strings.Contains(pl, kw+"func"), "dark=%v: %q", dark, pl)
+		assert.Check(t, cmp.Contains(ansi.Strip(lineWith(t, out, "return")), "    return strconv.Atoi(s)"))
+		assert.Check(t, cmp.Contains(lineWith(t, out, "var y"), kw+"var"), "dark=%v", dark)
+	}
+
+	t.Run("unclosed fence", func(t *testing.T) {
+		t.Parallel()
+		draw := func(text string) Model {
+			store := newFakeStore()
+			store.TextV = text
+			m := New(context.Background(), store, "plan it").WithTerminal(true, false)
+			m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+			m = startPlan(t, m, "Plan")
+			return refreshed(t, m)
+		}
+		open := draw(twoParts + "\n\n```go\nvar z int")
+		closed := draw(twoParts + "\n\n```go\nvar z int\n```")
+		assert.Check(t, cmp.Contains(lineWith(t, open.Content(), "var z"), fgSeq(open.hue("4", "4"))+"var"))
+		assert.Check(t, cmp.Equal(len(strings.Split(open.Content(), "\n")), len(strings.Split(closed.Content(), "\n"))))
+	})
+
+	t.Run("narrow", func(t *testing.T) {
+		t.Parallel()
+		store := newFakeStore()
+		store.TextV = twoParts + "\n\n```go\nx := \"" + strings.Repeat("a", 60) + "\"\n```\n\nAfter."
+		m := New(context.Background(), store, "plan it").WithTerminal(true, false)
+		m = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: 40})
+		m = startPlan(t, m, "Plan")
+		m = refreshed(t, m)
+		m = drive(t, m, press("tab"))
+		lines := strings.Split(m.Content(), "\n")
+		green := fgSeq(m.green())
+		first := -1
+		for i, l := range lines {
+			if strings.Contains(ansi.Strip(l), "x :=") {
+				first = i
+				break
+			}
+		}
+		assert.Assert(t, first >= 0, "no row with the string:\n%s", ansi.Strip(m.Content()))
+		assert.Check(t, cmp.Contains(lines[first], green))
+		assert.Check(t, cmp.Contains(lines[first+1], green), "continuation: %q", lines[first+1])
+		// The row after the string's last row (the one with the closing quote) is the card's blank row.
+		last := first
+		for !strings.HasSuffix(strings.TrimRight(ansi.Strip(lines[last]), " │"), `a"`) {
+			last++
+		}
+		assert.Check(t, cmp.Contains(lines[last], green), "last: %q", lines[last])
+		assert.Check(t, !strings.Contains(lines[last+1], green), "after: %q", lines[last+1])
+	})
+}
