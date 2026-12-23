@@ -16,6 +16,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
 	"github.com/CircleCI-Public/chunk-cli/internal/factoryplan"
+	"github.com/CircleCI-Public/chunk-cli/internal/github"
 	"github.com/CircleCI-Public/chunk-cli/internal/gitutil"
 	"github.com/CircleCI-Public/chunk-cli/internal/iostream"
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
@@ -181,13 +182,14 @@ func (d *watchPlans) plan(ctx context.Context, root, id string) (watch.OpenedPla
 	if err != nil {
 		return watch.OpenedPlan{}, err
 	}
+	prs := newPullRequests()
 	if id != "" {
-		return watch.OpenedPlan{Store: factoryplan.NewStore(api, id, "")}, nil
+		return watch.OpenedPlan{Store: factoryplan.NewStore(api, id, ""), PRs: prs}, nil
 	}
 	if err := checkWatchProject(ctx, root); err != nil {
 		return watch.OpenedPlan{}, err
 	}
-	return watch.OpenedPlan{Store: factoryplan.NewStore(api, "", planRepo(ctx, root)), Root: root}, nil
+	return watch.OpenedPlan{Store: factoryplan.NewStore(api, "", planRepo(ctx, root)), Root: root, PRs: prs}, nil
 }
 
 // claimPlan has the default worker claim plan planID, and returns the worker's
@@ -416,4 +418,59 @@ func dashboardMessage(err error) string {
 		msg += ". " + s
 	}
 	return msg
+}
+
+var _ plan.PullRequests = (*githubPRs)(nil)
+
+// githubPRs implements plan.PullRequests over the GitHub client.
+type githubPRs struct{ c *github.Client }
+
+func (g *githubPRs) PullRequest(ctx context.Context, url string) (plan.PullRequest, error) {
+	st, err := g.c.PullRequestStatus(ctx, url)
+	if err != nil {
+		return plan.PullRequest{}, mapPRErr(err)
+	}
+	return plan.PullRequest{
+		Number: st.Number, State: plan.PRState(st.State), Draft: st.Draft,
+		Mergeable: st.Mergeable, MergeState: st.MergeState, Method: st.Method,
+		Base: st.Base, Head: st.Head, HeadSHA: st.HeadSHA,
+	}, nil
+}
+
+func (g *githubPRs) Diff(ctx context.Context, url string) (string, error) {
+	d, err := g.c.PullRequestDiff(ctx, url)
+	return d, mapPRErr(err)
+}
+
+func (g *githubPRs) Merge(ctx context.Context, url string, pr plan.PullRequest) error {
+	return mapPRErr(g.c.MergePullRequest(ctx, url, pr.Method, pr.HeadSHA))
+}
+
+// mapPRErr turns the github package's errors into the plan screen's.
+func mapPRErr(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, github.ErrHeadChanged):
+		return plan.ErrHeadChanged
+	case errors.Is(err, github.ErrDiffTooLarge):
+		return plan.ErrDiffTooLarge
+	case errors.Is(err, github.ErrBadPullRequestURL):
+		return plan.ErrBadURL
+	}
+	return err
+}
+
+// newPullRequests returns nil, a true nil interface, when there is no GitHub token,
+// the config cannot be resolved or the GitHub client cannot be built.
+func newPullRequests() plan.PullRequests {
+	rc, err := config.Resolve("", "", false)
+	if err != nil || rc.GitHubToken == "" {
+		return nil
+	}
+	c, err := github.New(github.Config{Token: rc.GitHubToken, BaseURL: rc.GitHubAPIURL})
+	if err != nil {
+		return nil
+	}
+	return &githubPRs{c: c}
 }

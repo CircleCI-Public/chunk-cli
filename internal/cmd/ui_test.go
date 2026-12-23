@@ -11,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	gokeyring "github.com/zalando/go-keyring"
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/chunkd"
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
+	"github.com/CircleCI-Public/chunk-cli/internal/github"
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
 	"github.com/CircleCI-Public/chunk-cli/internal/sidecar"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakes"
@@ -440,4 +442,61 @@ func TestBlockerStates(t *testing.T) {
 			assert.Check(t, cmp.DeepEqual(blockerStates(tc.blockers), tc.want))
 		})
 	}
+}
+
+func newTestPRs(t *testing.T) (*githubPRs, *fakes.FakeGitHub) {
+	t.Helper()
+	gh := fakes.NewFakeGitHub()
+	srv := httptest.NewServer(gh)
+	t.Cleanup(srv.Close)
+	c, err := github.New(github.Config{Token: "tok", BaseURL: srv.URL})
+	assert.NilError(t, err)
+	return &githubPRs{c: c}, gh
+}
+
+func TestGitHubPRsStatusMapsFields(t *testing.T) {
+	prs, gh := newTestPRs(t)
+	gh.SetPullRequestProgress(991, `{"number":991,"state":"OPEN","isDraft":true,"mergeable":"MERGEABLE",
+		"mergeStateStatus":"DRAFT","viewerDefaultMergeMethod":"REBASE","baseRefName":"main",
+		"headRefName":"factory/add-retries","headRefOid":"a1b2c3d"}`)
+	got, err := prs.PullRequest(t.Context(), "https://github.com/o/r/pull/991")
+	assert.NilError(t, err)
+	assert.Check(t, cmp.DeepEqual(got, plan.PullRequest{
+		Number: 991, State: plan.PROpen, Draft: true, Mergeable: "MERGEABLE", MergeState: "DRAFT",
+		Method: "REBASE", Base: "main", Head: "factory/add-retries", HeadSHA: "a1b2c3d",
+	}))
+}
+
+func TestGitHubPRsMergeSendsMethodAndSHA(t *testing.T) {
+	prs, gh := newTestPRs(t)
+	gh.SetPullRequestProgress(991, `{"number":991,"headRefOid":"a1b2c3d"}`)
+	err := prs.Merge(t.Context(), "https://github.com/o/r/pull/991", plan.PullRequest{Method: "SQUASH", HeadSHA: "a1b2c3d"})
+	assert.NilError(t, err)
+	merges := gh.Merges()
+	assert.Check(t, cmp.DeepEqual(merges, []fakes.Merge{{Number: 991, Method: "squash", SHA: "a1b2c3d"}}))
+}
+
+func TestGitHubPRsMergeHeadChanged(t *testing.T) {
+	prs, gh := newTestPRs(t)
+	gh.SetPullRequestProgress(991, `{"number":991,"headRefOid":"new"}`)
+	err := prs.Merge(t.Context(), "https://github.com/o/r/pull/991", plan.PullRequest{Method: "MERGE", HeadSHA: "old"})
+	assert.Check(t, cmp.ErrorIs(err, plan.ErrHeadChanged))
+}
+
+func TestGitHubPRsDiffTooLargeAndBadURL(t *testing.T) {
+	prs, gh := newTestPRs(t)
+	gh.RefuseDiff(992, http.StatusNotAcceptable)
+	_, err := prs.Diff(t.Context(), "https://github.com/o/r/pull/992")
+	assert.Check(t, cmp.ErrorIs(err, plan.ErrDiffTooLarge))
+	_, err = prs.PullRequest(t.Context(), "https://example.com/nope")
+	assert.Check(t, cmp.ErrorIs(err, plan.ErrBadURL))
+}
+
+func TestNewPullRequestsNilWithoutToken(t *testing.T) {
+	gokeyring.MockInit()
+	t.Setenv("GITHUB_TOKEN", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	prs := newPullRequests()
+	assert.Check(t, prs == nil)
 }

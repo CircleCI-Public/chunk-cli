@@ -22,6 +22,7 @@ import (
 type OpenedPlan struct {
 	Store plan.Store
 	Root  string
+	PRs   plan.PullRequests // nil: no GitHub token
 }
 
 // PlanOpener opens a workspace: the store its plan and comments are kept in.
@@ -34,6 +35,7 @@ type planReadyMsg struct {
 	// id is the plan's, or "" for a new plan.
 	id, root, title string
 	store           plan.Store
+	prs             plan.PullRequests
 	err             error
 }
 
@@ -217,7 +219,7 @@ func (m Model) openPlanID(id, title string) (tea.Model, tea.Cmd) {
 	return m, func() tea.Msg {
 		opened, err := planner(ctx, root, id)
 		return planReadyMsg{
-			id: id, root: opened.Root, title: title, store: opened.Store, err: err,
+			id: id, root: opened.Root, title: title, store: opened.Store, prs: opened.PRs, err: err,
 		}
 	}
 }
@@ -240,7 +242,7 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 	if msg.root != "" {
 		branch, _ = gitutil.CurrentBranchIn(msg.root)
 	}
-	screen := plan.New(m.planCtx, msg.store, "").
+	screen := plan.New(m.planCtx, msg.store, "").WithPullRequests(msg.prs).
 		WithTerminal(m.hasDarkBG, m.superEnter).WithBranch(branch).WithInbox(msg.title)
 	if m.newChat != nil {
 		screen = screen.WithChatKey()

@@ -212,7 +212,7 @@ See [docs/CLI.md](docs/CLI.md) for the full command and flag reference.
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | Anthropic API key (optional for `init`; for `factory`, or use `CLAUDE_CODE_OAUTH_TOKEN`) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Claude subscription token from `claude setup-token` (for `factory`, when no API key is set) |
-| `GITHUB_TOKEN` | GitHub PAT with `repo` scope (optional, for the chunk daemon to follow your branches' pull requests) |
+| `GITHUB_TOKEN` | GitHub PAT with `repo` scope (optional, for the chunk daemon to follow your branches' pull requests; also lets the plan screen merge pull requests; a fine-grained token needs Contents and Pull requests write) |
 | `CIRCLECI_TOKEN` | CircleCI personal API token (for `sidecar` and `task`); `CIRCLE_TOKEN` also works |
 | `CIRCLECI_ORG_ID` | CircleCI organization ID, used instead of `--org-id` |
 | `CODE_REVIEW_CLI_MODEL` | Claude model override |

@@ -66,7 +66,7 @@ this machine.`,
 			branch, _ := gitutil.CurrentBranchIn(root)
 			screen := plan.New(planCtx, store, request).
 				WithTerminal(lipgloss.HasDarkBackground(os.Stdin, os.Stdout), false).
-				WithBranch(branch)
+				WithBranch(branch).WithPullRequests(newPullRequests())
 			p := tea.NewProgram(plan.Screen{Model: screen}, tea.WithContext(ctx))
 			final, err := p.Run()
 			if err != nil {

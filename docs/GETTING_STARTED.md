@@ -77,7 +77,7 @@ Credentials are stored in your system keychain by default. Pass `--insecure-stor
 |---|---|
 | `ANTHROPIC_API_KEY` | `init`, `review`, `factory` |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `review`, `factory` (when no API key is set) |
-| `GITHUB_TOKEN` | the chunk daemon (optional, to follow your branches' pull requests) |
+| `GITHUB_TOKEN` | the chunk daemon (optional, to follow your branches' pull requests) and the plan screen (to show and merge the PR) |
 | `CIRCLE_TOKEN` | `sidecar`, `task` |
 | `CIRCLECI_ORG_ID` | `sidecar` (optional; overrides `orgID` in `.chunk/config.json`) |
 
