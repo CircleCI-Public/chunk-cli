@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"errors"
 	"fmt"
 	"image/color"
 	"maps"
@@ -50,6 +51,7 @@ const (
 	rowOutcome overviewKind = iota
 	rowSubFlow
 	rowStage
+	rowPR
 	rowRelated
 )
 
@@ -135,6 +137,9 @@ func (m Model) overviewRows() []overviewRow {
 		for _, st := range finished {
 			rows = append(rows, overviewRow{kind: rowStage, stage: st})
 		}
+	}
+	if clean(m.flow.PR) != "" && m.prs != nil && !errors.Is(m.prErr, ErrBadURL) {
+		rows = append(rows, overviewRow{kind: rowPR})
 	}
 	for _, r := range m.relatedRows() {
 		rows = append(rows, overviewRow{kind: rowRelated, rel: r})
@@ -224,6 +229,8 @@ func (m Model) updateOverviewKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.toggle("outcome")
 		case rowStage:
 			m.toggle(r.stage)
+		case rowPR:
+			return m.openDiff()
 		case rowSubFlow, rowRelated:
 			return m, func() tea.Msg { return OpenMsg{ID: r.rel.ID, Title: r.rel.Title} }
 		}
@@ -305,20 +312,8 @@ func (m Model) drawOverview(w int) (string, []int, bool) {
 	if hasOutcome {
 		place(rowOutcome)
 	}
-	folds := false
-	switch outcome := m.outcomeLines(cw); {
-	case len(outcome) == 0:
-		add(dim("No outcome yet · → plan"))
-	case len(outcome) <= outcomeCut+1:
-		add(outcome...)
-	case m.expanded["outcome"]:
-		folds = true
-		add(outcome...)
-	default:
-		folds = true
-		add(outcome[:outcomeCut]...)
-		add(dim("… enter to show all"))
-	}
+	outcome, folds := m.outcomeBlock(cw)
+	add(outcome...)
 
 	if kids := m.family.Children; len(kids) > 0 {
 		gap()
@@ -344,11 +339,16 @@ func (m Model) drawOverview(w int) (string, []int, bool) {
 	if cur == "" {
 		// A state the stages do not know marks no stage: what there is to
 		// say about the flow is all there is.
-		add(m.currentBody(cur, cw)...)
+		body, prAt := m.currentBodyAt(cur, cw)
+		markPR(rows, starts, len(lines), prAt)
+		add(body...)
 	} else {
 		place(rowStage)
 		add(m.currentHead(cur))
-		for _, l := range m.currentBody(cur, bw) {
+		body, prAt := m.currentBodyAt(cur, bw)
+		// The Pull request row is drawn in the current stage's body.
+		markPR(rows, starts, len(lines), prAt)
+		for _, l := range body {
 			add(rail + "  " + l)
 		}
 		if len(finished) > 0 {
@@ -368,6 +368,10 @@ func (m Model) drawOverview(w int) (string, []int, bool) {
 		}
 	}
 
+	// The Pull request row's line was set with the current stage's body.
+	if placed < len(rows) && rows[placed].kind == rowPR {
+		placed++
+	}
 	if rel := m.relatedRows(); len(rel) > 0 {
 		gap()
 		add(m.sectionHeading("Related", m.dim(), cw))
@@ -378,8 +382,39 @@ func (m Model) drawOverview(w int) (string, []int, bool) {
 		}
 	}
 
-	// The cursor column: a marker on the cursor's row while the Overview has
-	// the keyboard.
+	return strings.Join(m.withCursorColumn(lines, starts, w), "\n"), starts, folds
+}
+
+// markPR records in starts the line of the Pull request row, which is prAt
+// lines into the body drawn after the first lines; prAt < 0: it has none.
+func markPR(rows []overviewRow, starts []int, first, prAt int) {
+	if prAt < 0 {
+		return
+	}
+	if i := slices.IndexFunc(rows, func(r overviewRow) bool { return r.kind == rowPR }); i >= 0 {
+		starts[i] = first + prAt
+	}
+}
+
+// outcomeBlock is the Outcome section's body, cw cells wide, and whether it
+// folds.
+func (m Model) outcomeBlock(cw int) ([]string, bool) {
+	outcome := m.outcomeLines(cw)
+	switch {
+	case len(outcome) == 0:
+		return []string{m.style(m.dim()).Render("No outcome yet · → plan")}, false
+	case len(outcome) <= outcomeCut+1:
+		return outcome, false
+	case m.expanded["outcome"]:
+		return outcome, true
+	}
+	more := m.style(m.dim()).Render("… enter to show all")
+	return append(slices.Clone(outcome[:outcomeCut]), more), true
+}
+
+// withCursorColumn adds the cursor column: a marker on the cursor's row while
+// the Overview has the keyboard.
+func (m Model) withCursorColumn(lines []string, starts []int, w int) []string {
 	cursor := -1
 	if m.has(paneOverview) && m.overviewCursor >= 0 && m.overviewCursor < len(starts) {
 		cursor = starts[m.overviewCursor]
@@ -391,7 +426,7 @@ func (m Model) drawOverview(w int) (string, []int, bool) {
 		}
 		lines[i] = ansi.Truncate(g+l, w, "…")
 	}
-	return strings.Join(lines, "\n"), starts, folds
+	return lines
 }
 
 // dimLines is text wrapped to w cells, in the dim colour.
@@ -443,9 +478,11 @@ func (m Model) requestExcerpt(w int) string {
 	return ""
 }
 
-// currentBody is the current stage's details and log, w cells wide, drawn under
-// its row. cur is "" for a state the stages do not know.
-func (m Model) currentBody(cur string, w int) []string {
+// currentBodyAt is the current stage's details and log, w cells wide, drawn
+// under its row, and the index of the Pull request section's
+// heading in it, -1 when it has none.
+func (m Model) currentBodyAt(cur string, w int) ([]string, int) {
+	prAt := -1
 	var out []string
 	out = append(out, m.progressHead()...)
 	if cur == stageBuilding || cur == stageIntegrating {
@@ -457,7 +494,16 @@ func (m Model) currentBody(cur string, w int) []string {
 		if linkable(pr) {
 			st = st.Hyperlink(pr)
 		}
-		out = append(out, m.sectionHeading("Pull request", m.dim(), w), st.Render(pr))
+		heading := m.dim()
+		if r, ok := m.cursorRow(); ok && r.kind == rowPR && m.has(paneOverview) {
+			heading = m.brand()
+		}
+		prAt = len(out)
+		out = append(out, m.sectionHeading("Pull request", heading, w), st.Render(pr))
+		// A merge's error can be longer than the pane is wide.
+		for _, l := range strings.Split(ansi.Wrap(prLine(m), max(w-4, 1), ""), "\n") {
+			out = append(out, m.style(m.dim()).Render(l))
+		}
 		for _, d := range m.flow.Deviations {
 			out = append(out, m.style(m.dim()).Render("• ")+clean(d))
 		}
@@ -479,7 +525,7 @@ func (m Model) currentBody(cur string, w int) []string {
 	for i, l := range out {
 		out[i] = ansi.Truncate(l, w, "…")
 	}
-	return out
+	return out, prAt
 }
 
 // unitsLines is the plan's units, each marked done, under way or to do, as

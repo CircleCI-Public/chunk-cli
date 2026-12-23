@@ -33,6 +33,7 @@ func (m Model) amber() color.Color  { return m.hue("3", "3") }
 func (m Model) purple() color.Color { return m.hue("5", "5") }
 func (m Model) green() color.Color  { return m.hue("2", "2") }
 func (m Model) dim() color.Color    { return m.hue("8", "8") }
+func (m Model) red() color.Color    { return m.hue("1", "1") }
 func (m Model) faint() color.Color  { return m.hue("8", "8") }
 
 func (m Model) style(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
@@ -248,7 +249,7 @@ func (m Model) actionBar() string {
 	_, right := m.barRight()
 	k := m.keys()
 	// What the buttons say is left out of the hints.
-	k.SendPlan.SetEnabled(false)
+	k.SendPlan.SetEnabled(mergeOffered(m.flow, m.pr, m.prLoaded, m.merging))
 	k.SendComments.SetEnabled(false)
 	room := max(inner-lipgloss.Width(right)-2, 0)
 	hints := ansi.Truncate(theme.Help(theme.New(m.dark), room).View(k), room, "…")

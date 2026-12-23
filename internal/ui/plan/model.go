@@ -264,6 +264,20 @@ type Model struct {
 	ctx   context.Context
 	store Store
 
+	// prs reads the flow's pull request, nil without GitHub; pr is the last
+	// read, prLoaded whether one succeeded, prErr why the last failed, prPolls
+	// the store polls since the last read and prSeenURL the PR URL last read.
+	prs       PullRequests
+	pr        PullRequest
+	prLoaded  bool
+	prErr     error
+	prPolls   int
+	prSeenURL string
+	// merging is whether a merge is under way, merged whether GitHub took
+	// one, and mergeMsg what the PR section says in place of its status.
+	merging, merged bool
+	mergeMsg        string
+
 	plan  string
 	state string
 	// events are the events factory applies to the plan's flow now, as the
@@ -438,6 +452,8 @@ type Model struct {
 	back bool
 	// showKeys is whether every key is listed in place of the panes.
 	showKeys bool
+	// diff is the PR's diff view, nil while it is closed.
+	diff *diffView
 	// inbox is whether the host offers a plan inbox and Ctrl+P switching.
 	inbox bool
 	// chatKey is whether the host opens its chat with ctrl+o.
@@ -727,7 +743,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 
 	case tea.MouseMsg:
 		// The key list has nothing to click.
-		if m.showKeys {
+		if m.showKeys || m.diff != nil {
 			return m, nil
 		}
 		return m.updateMouse(msg)
@@ -744,10 +760,24 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 
 	case pollMsg:
-		return m, tea.Batch(m.Poll(), m.pollCmd())
+		next, cmd := m.prOnPoll()
+		return next, tea.Batch(next.Poll(), next.pollCmd(), cmd)
 
 	case refreshedMsg:
-		return m.applyRefresh(msg), nil
+		m = m.applyRefresh(msg)
+		if msg.err != nil {
+			return m, nil
+		}
+		return m.prOnRefresh()
+
+	case prMsg:
+		return m.applyPR(msg), nil
+
+	case mergeDoneMsg:
+		return m.applyMerge(msg)
+
+	case diffMsg:
+		return m.applyDiff(msg), nil
 
 	case claimedMsg:
 		return m.applyClaimed(msg)
@@ -906,7 +936,7 @@ func (m Model) applyQueueSaved(msg queueSavedMsg) (Model, tea.Cmd) {
 // or claim of the plan, an approval or event not yet answered, or the wait for
 // factory.
 func (m Model) spinning() bool {
-	return m.creating || m.claiming || m.approving || m.approvingDesign || m.moving != nil
+	return m.merging || (m.diff != nil && m.diff.loading) || m.creating || m.claiming || m.approving || m.approvingDesign || m.moving != nil
 }
 
 // awaitingStatus is whether the status bar holds something still under way
@@ -953,6 +983,10 @@ func (m Model) applyRefresh(msg refreshedMsg) Model {
 	}
 	m.questions = len(msg.structure.OpenQuestions)
 	m.flow = msg.flow
+	// A merge's wait is over once factory ends the plan.
+	if m.flow.Ended && m.merged {
+		m.merged, m.mergeMsg = false, ""
+	}
 	m.restoreCursor(row, had)
 	// The first refresh of a plan opened as it is puts the keyboard where the
 	// plan's phase is about; later moves leave it where it is.
@@ -1056,6 +1090,9 @@ func focusFor(state string) pane {
 func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	m.clearText()
 	k := m.keys()
+	if m.diff != nil {
+		return m.updateDiffKey(msg, k)
+	}
 	if m.showKeys {
 		return m.updateKeysKey(msg, k)
 	}
@@ -1104,6 +1141,12 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		next, _ := focus.Step(m.ringStops(), m.current(), key.Matches(msg, k.Ring.Prev))
 		return m.focusStop(next)
 	case key.Matches(msg, k.SendPlan):
+		if m.merging {
+			return m, nil
+		}
+		if mergeOffered(m.flow, m.pr, m.prLoaded, m.merging) {
+			return m.startMerge(m.pr.HeadSHA)
+		}
 		return m.askToApprove(), nil
 	case key.Matches(msg, k.Resume):
 		return m.resume()
@@ -1923,6 +1966,9 @@ var chunkStyle = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("5"))
 func (m Model) Content() string {
 	if m.width == 0 {
 		return ""
+	}
+	if m.diff != nil {
+		return m.diffContent()
 	}
 	if m.zoomed {
 		return m.zoomContent()

@@ -370,7 +370,7 @@ chunk
   saw happen in it (your request and chunk's own failures; a stage's log
   lists them newest first, as the timeline does), and, for the
   stage the flow is in, what factory says of its progress (each unit ✓ done,
-  ▸ being built, ○ to do), the pull request and its deviations, and the
+  ▸ being built, ○ to do), the pull request (its number, merge status and deviations); select it and press `enter` for its diff, and the
   comments waiting to be sent; and Related, the plan's parent and the plans
   blocking it. `↑`/`↓` move over its rows, and `enter` expands the Outcome
   or a stage, or, from `chunk ui`, opens a related plan. The right pane is
@@ -380,6 +380,35 @@ chunk
   plan back, and `shift+tab` goes the other way; on a new plan the form comes
   first, as below. The keyboard starts in the plan while the plan is being
   planned, and in the Overview after.
+
+  The Overview's Pull request section shows the PR's URL and a status line:
+
+  | Status line | Meaning |
+  | --- | --- |
+  | `merged` | GitHub merged the PR. |
+  | `closed` | The PR was closed without merging. |
+  | `draft` | The PR is a draft. |
+  | `has conflicts` | The PR conflicts with its base. |
+  | `checking mergeability…` | GitHub has not worked out whether it merges. |
+  | `behind BASE` | The PR is behind its base branch BASE. |
+  | `blocked by required reviews or checks` | GitHub's rules block the merge. |
+  | `factory still integrating` | The PR is ready, but factory does not wait on your merge yet. |
+  | `ready to merge (METHOD)` | `ctrl+s` merges it with METHOD: merge commit, squash or rebase. |
+  | `ready to merge (METHOD) · some checks failing` | As above; non-required checks fail. |
+  | `set GITHUB_TOKEN to merge from here` | There is no GitHub token, so the screen cannot read the PR. |
+  | `cannot read the PR` | The PR's URL is not one the screen can read. |
+
+  Selecting the Pull request row and pressing `enter` opens the PR's diff from
+  GitHub full screen in the plan screen. Added lines are green, removed lines
+  red, and file headers and `@@` hunk lines dim; there is no syntax
+  highlighting. The header names the PR, its base and head branches and the
+  head's short sha. `↑`/`↓` or `j`/`k` scroll a line, `pgup`/`pgdn` a page,
+  `ctrl+u`/`ctrl+d` half a page, and `g`/`G` go to the first and last line;
+  `esc` or `q` closes the view. `ctrl+s` merges the PR when it is ready, as
+  described for `ctrl+s` below; if the PR's head has moved since the diff was
+  loaded, the view loads the new diff. A diff GitHub will not send
+  because it is too large, and any other error reading it, shows the PR's URL
+  to open instead.
 
   While a worker holds the plan, the Overview shows what the worker is doing:
   its hostname and whether it is live (`<hostname> · not live` when it is
@@ -544,8 +573,9 @@ chunk
   Factory may require another step of you. The strip then names that step,
   and `ctrl+s` approves nothing. Until the Open Questions are answered in
   comments and sent, it reads `Next: you answer 3. Open Questions in
-  comments`. Once the plan is built, it reads `Next: you merge the PR`. At
-  any other time, `ctrl+s` says why it cannot approve.
+  comments`. Once the plan is built, it reads `Next: you merge the PR`, and
+  `ctrl+s` merges it (see below); factory then ends the plan itself. At any
+  other time, `ctrl+s` says why it cannot approve.
 
   A plan may not be started yet (init) and factory waits on you to start it.
   The strip then reads `Next: you start work · ctrl+s`. `ctrl+s` starts it,
@@ -565,6 +595,15 @@ chunk
   its text, comments and flow go, and the screen closes, back to where it
   was opened from. Factory refuses to delete a plan with sub-plans, and
   the strip says so.
+
+  Once the plan is built, `ctrl+s` merges the PR instead of approving, when
+  the Overview reads `Next: you merge the PR` and GitHub says the PR is
+  mergeable. It merges at once, with no prompt, with the merge method GitHub
+  preselects for you. It reads the PR again
+  first, and merges nothing if the PR's head moved since the screen showed
+  it, and shows why. The GitHub token needs `repo` scope (or fine-grained
+  Contents and Pull requests write). While the merge runs, `ctrl+s` does
+  nothing.
 
   `ctrl+s` approves the plan in factory: readiness is checked first, then
   `approve-for-building` is sent straight to factory, and the worker that

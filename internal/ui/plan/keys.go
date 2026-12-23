@@ -69,6 +69,9 @@ type keyMap struct {
 	Help key.Binding
 	// showKeys is whether the key list is shown in place of the panes.
 	showKeys bool
+	// DiffClose closes the diff view; diffOpen is whether it is open.
+	DiffClose key.Binding
+	diffOpen  bool
 }
 
 // keys returns the screen's bindings as they stand for the current focus and
@@ -127,24 +130,7 @@ func (m Model) keys() keyMap {
 	// Esc and q go back to the host, unless there is a comment to cancel, a
 	// selection to clear or a question to answer no to; q only where no text
 	// is being typed. Going back stops nothing: the host keeps the screen.
-	back := "back"
-	if m.inbox {
-		back = "back to plans"
-	}
-	idle := !m.commenting && !m.confirming && !m.askingReason && !m.selecting()
-	qWorks := m.focus == panePlan || m.created
-	k.Back = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", back))
-	if qWorks {
-		k.Back = key.NewBinding(key.WithKeys("esc", "q"), key.WithHelp("esc", back))
-	}
-	k.Back.SetEnabled(m.back && idle)
-	// A screen with no host quits on ctrl+c, and on q where no text is typed.
-	// A hosted screen does not answer ctrl+c.
-	k.Quit = key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit"))
-	if idle && qWorks {
-		k.Quit = key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit"))
-	}
-	k.Quit.SetEnabled(!m.back)
+	idle, qWorks := m.backKeys(&k)
 	k.Switch.SetEnabled(m.inbox)
 	k.Help = key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "keys"))
 	k.showKeys = m.showKeys
@@ -178,7 +164,38 @@ func (m Model) keys() keyMap {
 	k.Resume.SetEnabled(m.resumeOffered())
 	k.StopBuild.SetEnabled(m.stopOffered())
 	m.endKeys(&k)
+	if mergeOffered(m.flow, m.pr, m.prLoaded, m.merging) {
+		k.SendPlan.SetHelp("ctrl+s", "merge PR")
+		k.SendPlan.SetEnabled(true)
+	}
+	if m.diff != nil {
+		return m.diffKeys(k)
+	}
 	return k
+}
+
+// backKeys sets the bindings that leave the screen, and returns whether no
+// text is being handled (idle) and whether q works.
+func (m Model) backKeys(k *keyMap) (idle, qWorks bool) {
+	back := "back"
+	if m.inbox {
+		back = "back to plans"
+	}
+	idle = !m.commenting && !m.confirming && !m.askingReason && !m.selecting()
+	qWorks = m.focus == panePlan || m.created
+	k.Back = key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", back))
+	if qWorks {
+		k.Back = key.NewBinding(key.WithKeys("esc", "q"), key.WithHelp("esc", back))
+	}
+	k.Back.SetEnabled(m.back && idle)
+	// A screen with no host quits on ctrl+c, and on q where no text is typed.
+	// A hosted screen does not answer ctrl+c.
+	k.Quit = key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit"))
+	if idle && qWorks {
+		k.Quit = key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit"))
+	}
+	k.Quit.SetEnabled(!m.back)
+	return idle, qWorks
 }
 
 // ringKeys sets the bindings that move the keyboard around the ring.
@@ -280,6 +297,9 @@ func (m Model) overviewKeys(k *keyMap, inOverview bool) {
 		m.expandKey(k, "outcome", m.outcomeFolds || m.expanded["outcome"])
 	case rowStage:
 		m.expandKey(k, r.stage, m.stageHasLog(r.stage))
+	case rowPR:
+		k.Open.SetEnabled(true)
+		k.Open.SetHelp("enter", "view diff")
 	case rowSubFlow, rowRelated:
 		// A relative opens only in a host that can open another plan.
 		k.Open.SetEnabled(m.inbox)
@@ -337,6 +357,9 @@ func (k keyMap) ShortHelp() []key.Binding {
 	}
 	if k.showKeys {
 		return []key.Binding{k.Help, k.Quit, k.Chat, k.Switch}
+	}
+	if k.diffOpen {
+		return []key.Binding{k.DiffClose, k.SendPlan, k.Up}
 	}
 	hints := []key.Binding{
 		k.SaveComment, k.CancelComment,
