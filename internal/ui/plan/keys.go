@@ -4,6 +4,7 @@ import (
 	"charm.land/bubbles/v2/key"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/focus"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
 
@@ -17,8 +18,6 @@ type keyMap struct {
 	Send, Newline key.Binding
 	// RequestPageUp carries the hint for both; the input has no use for them.
 	RequestPageUp, RequestPageDown key.Binding
-	// NextField and PrevField move between the new plan's boxes.
-	NextField, PrevField key.Binding
 	// Plan keys. The page keys move the highlight a page or half a page at a
 	// time, as well as the view; PageUp carries the hint for all four.
 	Up, Down, Top, Bottom key.Binding
@@ -49,7 +48,10 @@ type keyMap struct {
 	End, DeletePlan                                   key.Binding
 	EndComplete, EndCanceled, EndWontDo, EndDuplicate key.Binding
 
-	Focus  key.Binding
+	// Ring is the tab and shift+tab bindings.
+	Ring focus.Keys
+	// Tab is Ring.Next with the stop it goes to as its hint, for the footer.
+	Tab    key.Binding
 	Switch key.Binding
 	// Chat is the host's; it is here for its hint.
 	Chat key.Binding
@@ -83,8 +85,6 @@ func (m Model) keys() keyMap {
 		Newline:         key.NewBinding(key.WithKeys("shift+enter", "ctrl+j"), key.WithHelp(newline, "new line")),
 		RequestPageUp:   key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup/pgdn", "scroll")),
 		RequestPageDown: key.NewBinding(key.WithKeys("pgdown")),
-		NextField:       key.NewBinding(key.WithKeys("tab")),
-		PrevField:       key.NewBinding(key.WithKeys("shift+tab")),
 		Up:              key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/↓", "move")),
 		Down:            key.NewBinding(key.WithKeys("down", "j")),
 		ExtendUp:        key.NewBinding(key.WithKeys("shift+up", "K"), key.WithHelp("shift+↑/↓", "select")),
@@ -110,7 +110,6 @@ func (m Model) keys() keyMap {
 		Open:            key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open plan")),
 		End:             key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "end plan")),
 		DeletePlan:      key.NewBinding(key.WithKeys("X"), key.WithHelp("X", "delete plan")),
-		Focus:           key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", m.focusHelp())),
 		Switch:          key.NewBinding(key.WithKeys("ctrl+p"), key.WithHelp("ctrl+p", "switch plan")),
 		Zoom:            zoom.NewKeys().Toggle,
 		Chat:            key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "chat")),
@@ -175,11 +174,23 @@ func (m Model) keys() keyMap {
 		(len(queuedComments(m.comments)) > 0 || m.pendingHandOff))
 	k.SaveComment.SetEnabled(m.commenting)
 	k.CancelComment.SetEnabled(m.commenting)
-	k.Focus.SetEnabled(!m.commenting)
+	m.ringKeys(&k)
 	k.Resume.SetEnabled(m.resumeOffered())
 	k.StopBuild.SetEnabled(m.stopOffered())
 	m.endKeys(&k)
 	return k
+}
+
+// ringKeys sets the bindings that move the keyboard around the ring.
+func (m Model) ringKeys(k *keyMap) {
+	k.Ring = focus.NewKeys()
+	k.Tab = k.Ring.Next
+	k.Tab.SetHelp("tab", m.focusHelp())
+	// A ring of one has nowhere to go, unless the host's chat follows it.
+	ringed := !m.commenting && (len(m.ringStops()) > 1 || m.chatStop)
+	k.Ring.Next.SetEnabled(ringed)
+	k.Ring.Prev.SetEnabled(ringed)
+	k.Tab.SetEnabled(ringed)
 }
 
 // stopOffered is whether S is offered now.
@@ -200,11 +211,14 @@ func (m Model) requestKeys(k *keyMap) {
 	for _, b := range []*key.Binding{&k.Send, &k.RequestPageUp, &k.RequestPageDown} {
 		b.SetEnabled(inRequest)
 	}
-	k.NextField.SetEnabled(inRequest && m.field != fieldRequest)
-	k.PrevField.SetEnabled(inRequest && m.field != fieldTitle)
-	if m.field != fieldRequest {
+	switch m.field {
+	case fieldRequest:
+	case fieldCreate:
+		k.Send.SetHelp("enter", "create plan")
+	case fieldTitle, fieldFactory:
 		k.Send.SetHelp("enter", "next")
 	}
+	k.Send.SetEnabled(inRequest && (!m.creating || m.field != fieldCreate))
 	k.Newline.SetEnabled((inRequest && m.field == fieldRequest) || m.commenting)
 }
 
@@ -233,13 +247,14 @@ func (m Model) endKeys(k *keyMap) {
 	k.Zoom.SetEnabled(m.width > 0)
 }
 
-// focusHelp is where tab goes: to the plan from the Overview, or the request
-// before it exists, and to the Overview from the plan.
+// focusHelp is where tab goes: the next stop in the ring, or the chat when
+// the host's chat follows the last stop.
 func (m Model) focusHelp() string {
-	if m.focus == panePlan {
-		return "overview"
+	next, wrapped := focus.Step(m.ringStops(), m.current(), false)
+	if wrapped && m.chatStop {
+		return "chat"
 	}
-	return "plan"
+	return next.String()
 }
 
 // overviewKeys enables the Overview's keys, inOverview being whether it has
@@ -330,7 +345,7 @@ func (k keyMap) ShortHelp() []key.Binding {
 	}
 	hints = append(hints, moves...)
 	return append(hints,
-		k.Focus, k.SendPlan, k.Resume, k.StopBuild, k.Back, k.Quit, k.Chat, k.Zoom, k.End, k.DeletePlan,
+		k.Tab, k.SendPlan, k.Resume, k.StopBuild, k.Back, k.Quit, k.Chat, k.Zoom, k.End, k.DeletePlan,
 		k.SectionBack, k.Delete, k.Resolve, prev, k.ExtendUp, k.PageUp, k.RequestPageUp, k.Help,
 	)
 }
@@ -340,7 +355,7 @@ func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Top, k.PageUp, k.HalfUp, k.SectionBack, k.ExtendUp, k.ClearSelection},
 		{k.Comment, k.Edit, k.Delete, k.Resolve, k.Next, k.SendComments},
-		{k.Focus, k.Open, k.SendPlan, k.Resume, k.StopBuild, k.End, k.DeletePlan, k.Switch, k.Chat},
+		{k.Ring.Next, k.Ring.Prev, k.Open, k.SendPlan, k.Resume, k.StopBuild, k.End, k.DeletePlan, k.Switch, k.Chat},
 		{k.Back, k.Quit, k.Help},
 	}
 }

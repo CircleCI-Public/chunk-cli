@@ -381,7 +381,7 @@ func (m Model) drawOverview(w int) (string, []int, bool) {
 	// The cursor column: a marker on the cursor's row while the Overview has
 	// the keyboard.
 	cursor := -1
-	if m.focus == paneOverview && m.overviewCursor >= 0 && m.overviewCursor < len(starts) {
+	if m.has(paneOverview) && m.overviewCursor >= 0 && m.overviewCursor < len(starts) {
 		cursor = starts[m.overviewCursor]
 	}
 	for i, l := range lines {

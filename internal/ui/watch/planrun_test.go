@@ -326,8 +326,7 @@ func TestFlowsKeys(t *testing.T) {
 func createPlan(t *testing.T, m Model, title, request string) Model {
 	t.Helper()
 	m = typeInto(m, title)
-	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter}) // to Factory
-	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter}) // to the request
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter}) // to the request: the fake lists no factories
 	m = typeInto(m, request)
 	m, create := pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	assert.Assert(t, create != nil, "enter sends the title and request")

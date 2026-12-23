@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"reflect"
 	"slices"
 	"strings"
@@ -37,6 +38,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/clipboard"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/focus"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/textsel"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
@@ -364,6 +366,13 @@ type Model struct {
 	// factory is the chosen entry: 0 for "Org default", else factories[factory-1].
 	factory         int
 	factoriesFailed bool
+	// factoriesLoaded is whether the list has been read, or failed to be: the
+	// Factory box is out of the ring until it is.
+	factoriesLoaded bool
+	// chatStop is whether the host's chat follows this screen's last control.
+	chatStop bool
+	// away is whether the host's chat has the keyboard.
+	away bool
 
 	focus pane
 	// focusChosen is whether the first refresh of a plan opened as it is, or
@@ -624,6 +633,7 @@ const (
 	// created in.
 	fieldFactory
 	fieldRequest
+	fieldCreate
 )
 
 // orgDefault is the Factory box's first entry, which names no factory.
@@ -632,16 +642,25 @@ const orgDefault = "Org default"
 // applyFactories handles the end of listing the factories: the list, sorted by
 // name, or the note that it could not be listed. Either way the choice is
 // Org default.
-func (m Model) applyFactories(msg factoriesMsg) Model {
+func (m Model) applyFactories(msg factoriesMsg) (Model, tea.Cmd) {
 	m.factory, m.factories = 0, nil
-	m.factoriesFailed = msg.err != nil
+	m.factoriesLoaded, m.factoriesFailed = true, msg.err != nil
 	if msg.err == nil {
 		m.factories = sortedFactories(msg.factories)
+	}
+	var cmd tea.Cmd
+	if m.field == fieldFactory && !m.created && !m.factoryChoosable() {
+		// The box left the ring under the keyboard.
+		if m.focus == paneOverview {
+			cmd = m.focusField(fieldRequest)
+		} else {
+			m.field = fieldRequest
+		}
 	}
 	if m.height > 0 {
 		m.layout()
 	}
-	return m
+	return m, cmd
 }
 
 // sortedFactories is fs by name, ignoring case, then by org and ID so that the
@@ -750,7 +769,7 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 
 	case factoriesMsg:
-		return m.applyFactories(msg), nil
+		return m.applyFactories(msg)
 
 	case createdMsg:
 		return m.applyCreated(msg)
@@ -1081,13 +1100,9 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	}
 
 	switch {
-	case key.Matches(msg, k.Focus):
-		// A narrow screen shows one of the Overview and the plan at a time,
-		// so tab goes between them on any width.
-		if m.focus == paneOverview {
-			return m.focusOn(panePlan)
-		}
-		return m.focusOn(paneOverview)
+	case key.Matches(msg, k.Ring.Next, k.Ring.Prev):
+		next, _ := focus.Step(m.ringStops(), m.current(), key.Matches(msg, k.Ring.Prev))
+		return m.focusStop(next)
 	case key.Matches(msg, k.SendPlan):
 		return m.askToApprove(), nil
 	case key.Matches(msg, k.Resume):
@@ -1167,17 +1182,26 @@ func (m Model) keyList() string {
 	return titled(s.Render(strings.Join(lines, "\n")), ui.TitleStyle.Render("Keys"), lipgloss.NewStyle().Foreground(edge).Render)
 }
 
-// updateFieldKey moves the new plan's keyboard between the boxes of its form
-// by tab, shift+tab and enter. ok is false for any other key.
+// updateFieldKey is enter in the new plan's form: it moves on from Title and
+// Factory and creates the plan from the Create plan button, and ↑/↓ choose
+// the factory. ok is false for any other key.
 func (m Model) updateFieldKey(msg tea.KeyPressMsg, k keyMap) (Model, tea.Cmd, bool) {
 	if m.created || m.focus != paneOverview {
 		return m, nil, false
 	}
+	// The button keeps the keyboard, drawn idle, while the plan is created:
+	// enter, typed keys and tab do nothing there.
+	if m.field == fieldCreate && m.creating {
+		return m, nil, true
+	}
 	switch {
-	case m.field != fieldRequest && (key.Matches(msg, k.NextField) || key.Matches(msg, k.Send)):
-		return m, m.focusField(m.field + 1), true
-	case m.field != fieldTitle && key.Matches(msg, k.PrevField):
-		return m, m.focusField(m.field - 1), true
+	case m.field == fieldCreate && key.Matches(msg, k.Send):
+		next, cmd := m.send(m.titleInput.Value(), m.input.Value())
+		return next, cmd, true
+	case (m.field == fieldTitle || m.field == fieldFactory) && key.Matches(msg, k.Send):
+		next, _ := focus.Step(m.ringStops(), m.current(), false) // never wraps: Request follows
+		n, cmd := m.focusStop(next)
+		return n, cmd, true
 	case m.field == fieldFactory && key.Matches(msg, k.Up):
 		m.factory = max(m.factory-1, 0)
 		return m, nil, true
@@ -1199,7 +1223,7 @@ func (m *Model) focusField(f field) tea.Cmd {
 		m.layout()
 	}
 	switch f {
-	case fieldFactory:
+	case fieldFactory, fieldCreate:
 		return nil
 	case fieldTitle:
 		return m.titleInput.Focus()
@@ -1414,7 +1438,7 @@ func (m Model) forward(msg tea.Msg) (Model, tea.Cmd) {
 	var cmds []tea.Cmd
 	if !m.created {
 		switch m.field {
-		case fieldFactory:
+		case fieldFactory, fieldCreate:
 		case fieldTitle:
 			m.titleInput, cmd = m.titleInput.Update(msg)
 			cmds = append(cmds, cmd)
@@ -1921,17 +1945,17 @@ func (m Model) Content() string {
 		return ui.HelperStyle.Faint(true).Render(name)
 	}
 
-	planTitle := title(m.focus == panePlan, "Plan")
+	planTitle := title(m.has(panePlan), "Plan")
 	if m.moving != nil {
-		planTitle += title(m.focus == panePlan, " · "+m.movingText())
+		planTitle += title(m.has(panePlan), " · "+m.movingText())
 	}
 	body := m.shown(textPlan) + "\n" + m.planFooter()
 	leftTitle, leftBody := "New plan", m.shown(textOverview)+"\n"+m.inputBoxes()
 	if m.created {
 		leftTitle, leftBody = "Overview", m.shown(textOverview)
 	}
-	left := pane(m.focus == paneOverview, m.leftWidth(), title(m.focus == paneOverview, leftTitle), leftBody)
-	plan := pane(m.focus == panePlan, m.planWidth(), planTitle, body)
+	left := pane(m.has(paneOverview), m.leftWidth(), title(m.has(paneOverview), leftTitle), leftBody)
+	plan := pane(m.has(panePlan), m.planWidth(), planTitle, body)
 
 	panes := lipgloss.JoinHorizontal(lipgloss.Top, left, plan)
 	top := m.header() + "\n" + m.strip()
@@ -1970,7 +1994,50 @@ func (m Model) zoomContent() string {
 func (m Model) inputBoxes() string {
 	return m.box("Title", m.field == fieldTitle, m.titleInput.View()) + "\n" +
 		m.factoryBoxView() + "\n" +
-		m.box("Request", m.field == fieldRequest, m.input.View())
+		m.requestBox()
+}
+
+// has is whether pane p has the keyboard and the screen has it too.
+func (m Model) has(p pane) bool { return !m.away && m.focus == p }
+
+// edge is the colour of a box's border and of the button's brackets: the
+// terminal's own when it has the keyboard, a step down when it does not.
+func (m Model) edge(focused bool) color.Color {
+	if focused && m.focus == paneOverview && !m.commenting && !m.away {
+		return lipgloss.NoColor{}
+	}
+	return m.quiet()
+}
+
+// createButton is the form's submit, drawn as nmtui draws <OK>. While the
+// plan is being created it keeps the keyboard but is drawn idle.
+func (m Model) createButton() string {
+	edge := m.edge(m.field == fieldCreate && !m.creating)
+	label := ui.HelperStyle.Faint(true).Render("Create plan")
+	if edge == (lipgloss.NoColor{}) {
+		label = ui.TitleStyle.Render("Create plan")
+	}
+	b := lipgloss.NewStyle().Foreground(edge)
+	return b.Render("[ ") + label + b.Render(" ]")
+}
+
+// requestBox is the Request box with the Create plan button set into its
+// bottom edge, right-aligned, as the title is set into the top. A box too
+// narrow for the button draws a plain edge.
+func (m Model) requestBox() string {
+	box := m.box("Request", m.field == fieldRequest, m.input.View())
+	i := strings.LastIndex(box, "\n")
+	if i < 0 {
+		return box
+	}
+	n := lipgloss.Width(box[i+1:]) - 2
+	button := m.createButton()
+	dashes := n - lipgloss.Width(button) - 3
+	if dashes < 2 {
+		return box
+	}
+	line := lipgloss.NewStyle().Foreground(m.edge(m.field == fieldRequest)).Render
+	return box[:i+1] + line("╰"+strings.Repeat("─", dashes)+" ") + button + line(" ─╯")
 }
 
 // formText is the new plan's form as plain text for full screen: each box's
@@ -1989,10 +2056,7 @@ func (m Model) formText(w int) string {
 // box is a titled box as wide as the pane's content.
 func (m Model) box(name string, focused bool, content string) string {
 	w := m.leftWidth() - borderSize - 2*padX
-	edge := m.quiet()
-	if focused && m.focus == paneOverview && !m.commenting {
-		edge = lipgloss.NoColor{}
-	}
+	edge := m.edge(focused)
 	b := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(edge).
 		Width(w).Render(content)
 	return titled(b, ui.TitleStyle.Render(name), lipgloss.NewStyle().Foreground(edge).Render)

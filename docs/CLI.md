@@ -376,8 +376,10 @@ chunk
   or a stage, or, from `chunk ui`, opens a related plan. The right pane is
   the plan, rendered as markdown (a markdown link is underlined and opens its
   URL in terminals that support hyperlinks; only `http` and `https` links
-  do). `tab` moves the keyboard between the two. The keyboard starts in the
-  plan while the plan is being planned, and in the Overview after.
+  do). `tab` moves the keyboard from the Overview to the plan and from the
+  plan back, and `shift+tab` goes the other way; on a new plan the form comes
+  first, as below. The keyboard starts in the plan while the plan is being
+  planned, and in the Overview after.
 
   While a worker holds the plan, the Overview shows what the worker is doing:
   its hostname and whether it is live (`<hostname> · not live` when it is
@@ -428,8 +430,13 @@ chunk
   keyboard starts on Title; `tab` or `enter` there reaches Factory, where the
   box opens into every factory you can view, sorted by name, with `>` on the
   chosen one, and `↑`/`↓` move the choice (they do not wrap). `tab` or `enter`
-  goes on to Request and closes the box to the choice; `shift+tab` goes up one
-  box and does nothing on Title. Factories that share a name, in
+  goes on to Request and closes the box to the choice; `shift+tab` goes back one
+  box, and from Title wraps to the plan. The box is skipped while the factories
+  are still being listed and when there is none to choose but `Org default`,
+  so `tab` or `enter` on Title reaches Request. After Request, `tab` reaches
+  the `Create plan` button, and `enter` on it creates the plan, as `enter` in
+  Request does; with no title or request it says which is missing and the
+  keyboard stays on the button. Factories that share a name, in
   different orgs, show with the first 8 characters of their org's ID. If chunk
   cannot list the factories, the box says `could not list factories` beside
   `Org default`. A plan that already exists shows no Factory box.
