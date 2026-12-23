@@ -341,7 +341,7 @@ func TestNewPlanFormInFullScreenWhileCreating(t *testing.T) {
 	m := newForm(t, 120, 40)
 	m.titleInput.SetValue("Fix login")
 	m.input.SetValue("The login page 500s")
-	m = pressAll(t, m, "enter", "enter") // Title to Factory to Request
+	m = pressAll(t, m, "enter") // Title to Request: no factory is listed
 	var create tea.Cmd
 	m, create = quiet(m).Update(press("enter")) // sends; the create is held
 	assert.Assert(t, m.creating)

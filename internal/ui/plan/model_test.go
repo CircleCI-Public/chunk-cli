@@ -109,8 +109,10 @@ func startPlan(t *testing.T, m Model, title string) Model {
 	t.Helper()
 	m = quiet(m)
 	m.titleInput.SetValue(title)
-	m = drive(t, m, press("enter")) // Title to Factory
-	m = drive(t, m, press("enter")) // Factory to Request
+	m = drive(t, m, press("enter")) // Title to the next box
+	if m.field == fieldFactory {
+		m = drive(t, m, press("enter")) // Factory to Request
+	}
 	assert.Assert(t, m.field == fieldRequest, "keyboard on Request before typing the request")
 	return drive(t, m, press("enter"))
 }
@@ -264,20 +266,17 @@ func TestFactoryDropdown(t *testing.T) {
 	}{
 		{
 			name:   "loading",
-			open:   []string{"> Org default"},
 			closed: []string{"Org default"},
 		},
 		{
 			name:   "failed",
 			loaded: true,
 			err:    errors.New("factory is down"),
-			open:   []string{"> Org default could not list factories"},
 			closed: []string{"Org default could not list factories"},
 		},
 		{
 			name:   "none",
 			loaded: true,
-			open:   []string{"> Org default"},
 			closed: []string{"Org default"},
 		},
 		{
@@ -365,6 +364,12 @@ func TestFactoryDropdown(t *testing.T) {
 				m = initialised(t, m)
 			}
 			m = drive(t, m, press("tab"))
+			if len(tc.factories) == 0 {
+				// Nothing to choose: the box is out of the ring, and drawn closed.
+				assert.Check(t, cmp.Equal(m.field, fieldRequest), "tab from Title did not skip the Factory box")
+				checkBox(t, factoryBox(t, m), tc.closed, tc.whole, "closed")
+				return
+			}
 			for range tc.downs {
 				m = drive(t, m, press("down"))
 			}
@@ -411,9 +416,13 @@ func TestFactoryChoiceDoesNotWrap(t *testing.T) {
 	empty := New(context.Background(), newFakeStore(), "")
 	empty = drive(t, empty, tea.WindowSizeMsg{Width: 120, Height: 30})
 	empty = initialised(t, empty)
-	empty = pressAll(t, drive(t, empty, press("tab")), "down", "up", "j", "k")
+	empty = drive(t, empty, press("tab")) // the box is out of the ring: Request
+	assert.Check(t, cmp.Equal(empty.field, fieldRequest))
+	empty = pressAll(t, empty, "down", "up")
+	assert.Check(t, cmp.Equal(empty.input.Value(), ""), "↓ and ↑ typed into Request")
+	empty = typeText(t, empty, "jk")
 	assert.Check(t, cmp.Equal(empty.factory, 0))
-	assert.Check(t, cmp.Equal(empty.field, fieldFactory))
+	assert.Check(t, cmp.Equal(empty.input.Value(), "jk"))
 	assert.Check(t, cmp.Equal(empty.titleInput.Value(), ""), "j and k were typed into Title")
 }
 
@@ -434,59 +443,541 @@ func TestExistingPlanShowsNoFactoryBox(t *testing.T) {
 	assert.Check(t, !strings.Contains(ansi.Strip(m.Content()), "─ Factory"))
 }
 
-// The form reads Title, Factory, Request. Tab or enter goes down a box, shift+tab
-// goes up one, nothing wraps, and enter in the request sends.
-func TestTitleAndRequestKeepTheKeyboardInTurnOfFields(t *testing.T) {
+// The new plan's ring is Title, Factory, Request, Create plan, Plan. Tab walks it,
+// shift+tab walks it back, both wrap, and what was typed stays.
+func TestTabWalksTheFormAndThePlanAsARing(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.FactoriesV = []Factory{{ID: "f-1", OrgID: "org-1", Name: "default"}}
+	m := New(context.Background(), store, "")
+	m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+	m = initialised(t, m)
+	assert.Check(t, cmp.Equal(m.current(), stopTitle), "the keyboard starts on Title")
+	m = typeText(t, m, "Add")
+
+	forward := []struct {
+		stop stop
+		hint string // the footer's tab hint at that stop
+	}{
+		{
+			stop: stopFactory,
+			hint: "tab request",
+		},
+		{
+			stop: stopRequest,
+			hint: "tab create",
+		},
+		{
+			stop: stopCreate,
+			hint: "tab plan",
+		},
+		{
+			stop: stopPlan,
+			hint: "tab title",
+		},
+		{
+			stop: stopTitle, // wrapped
+			hint: "tab factory",
+		},
+	}
+	assert.Check(t, cmp.Contains(ansi.Strip(m.actionBar()), "tab factory"))
+	for i, want := range forward {
+		m = drive(t, m, press("tab"))
+		assert.Assert(t, cmp.Equal(m.current(), want.stop), "tab %d", i+1)
+		assert.Check(t, cmp.Contains(ansi.Strip(m.actionBar()), want.hint), "at %v", want.stop)
+		if m.current() == stopRequest {
+			m = typeText(t, m, "ask")
+		}
+	}
+	assert.Check(t, cmp.Equal(m.titleInput.Value(), "Add"), "the Title draft changed")
+	assert.Check(t, cmp.Equal(m.input.Value(), "ask"), "the Request draft changed")
+	assert.Check(t, m.titleInput.Focused() && !m.input.Focused(), "Title has the keyboard after the wrap")
+
+	for i, want := range []stop{stopPlan, stopCreate, stopRequest, stopFactory, stopTitle} {
+		m = drive(t, m, shiftTab)
+		assert.Assert(t, cmp.Equal(m.current(), want), "shift+tab %d", i+1)
+	}
+	assert.Check(t, cmp.Equal(m.titleInput.Value(), "Add"))
+	assert.Check(t, cmp.Equal(m.input.Value(), "ask"))
+	assert.Check(t, cmp.Len(store.Created, 0), "walking the ring created the plan")
+	assert.Check(t, !strings.Contains(ansi.Strip(m.actionBar()), "shift+tab"), "shift+tab is in the footer")
+}
+
+func TestEnterMovesOnFromTitleAndFactory(t *testing.T) {
+	t.Parallel()
+	t.Run("with a factory listed", func(t *testing.T) {
+		t.Parallel()
+		store := newFakeStore()
+		store.FactoriesV = []Factory{{ID: "f-1", OrgID: "org-1", Name: "default"}}
+		m := New(context.Background(), store, "")
+		m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+		m = initialised(t, m)
+		m = drive(t, m, press("enter"))
+		assert.Check(t, cmp.Equal(m.current(), stopFactory))
+		m = typeText(t, m, "ab")
+		assert.Check(t, cmp.Equal(m.titleInput.Value(), ""), "typing on Factory reached Title")
+		assert.Check(t, cmp.Equal(m.input.Value(), ""), "typing on Factory reached Request")
+		m = drive(t, m, press("enter"))
+		assert.Check(t, cmp.Equal(m.current(), stopRequest))
+		assert.Check(t, cmp.Len(store.Created, 0))
+	})
+	t.Run("with none listed", func(t *testing.T) {
+		t.Parallel()
+		store := newFakeStore()
+		m := New(context.Background(), store, "")
+		m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+		m = initialised(t, m)
+		m = drive(t, m, press("enter"))
+		assert.Check(t, cmp.Equal(m.current(), stopRequest))
+		assert.Check(t, m.input.Focused())
+		assert.Check(t, cmp.Len(store.Created, 0))
+	})
+}
+
+func TestFactoryBoxIsSkippedUntilThereIsAChoice(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		load      bool
+		factories []Factory
+		err       error
+		choosable bool
+	}{
+		{
+			name: "loading",
+		},
+		{
+			name: "none listed",
+			load: true,
+		},
+		{
+			name: "list failed",
+			load: true,
+			err:  errors.New("factory is down"),
+		},
+		{
+			name:      "one listed",
+			load:      true,
+			factories: []Factory{{ID: "f-1", OrgID: "org-1", Name: "default"}},
+			choosable: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newFakeStore()
+			store.FactoriesV, store.FactoriesErr = tc.factories, tc.err
+			m := New(context.Background(), store, "")
+			m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+			if tc.load {
+				m = initialised(t, m)
+			}
+			m = drive(t, m, press("tab"))
+			if tc.choosable {
+				assert.Check(t, cmp.Equal(m.current(), stopFactory))
+				return
+			}
+			assert.Check(t, cmp.Equal(m.current(), stopRequest))
+			m = drive(t, m, shiftTab)
+			assert.Check(t, cmp.Equal(m.current(), stopTitle))
+		})
+	}
+
+	t.Run("a factory arrives while focus is past the box", func(t *testing.T) {
+		t.Parallel()
+		store := newFakeStore()
+		store.FactoriesV = []Factory{{ID: "f-1", OrgID: "org-1", Name: "default"}}
+		m := New(context.Background(), store, "")
+		m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+		m = drive(t, m, press("tab"))
+		assert.Assert(t, cmp.Equal(m.current(), stopRequest))
+		m = initialised(t, m)
+		assert.Check(t, cmp.Equal(m.current(), stopRequest), "the keyboard moved when the list arrived")
+		m = drive(t, m, shiftTab)
+		assert.Check(t, cmp.Equal(m.current(), stopFactory))
+	})
+
+	for _, tc := range []struct {
+		name string
+		msg  factoriesMsg
+	}{
+		{
+			name: "an empty list arrives on Factory",
+			msg:  factoriesMsg{},
+		},
+		{
+			name: "a failed list arrives on Factory",
+			msg:  factoriesMsg{err: errors.New("factory is down")},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newFakeStore()
+			store.FactoriesV = []Factory{{ID: "f-1", OrgID: "org-1", Name: "default"}}
+			m := New(context.Background(), store, "")
+			m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+			m = initialised(t, m)
+			m = drive(t, m, press("tab"))
+			assert.Assert(t, cmp.Equal(m.current(), stopFactory))
+			m = drive(t, m, tc.msg)
+			assert.Check(t, cmp.Equal(m.current(), stopRequest))
+			assert.Check(t, m.input.Focused())
+		})
+	}
+
+	t.Run("list arrives while the Plan pane has the keyboard", func(t *testing.T) {
+		t.Parallel()
+		store := newFakeStore()
+		store.FactoriesV = []Factory{{ID: "f-1", OrgID: "org-1", Name: "default"}}
+		m := New(context.Background(), store, "")
+		m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+		m = initialised(t, m)
+		m = drive(t, m, press("tab"))
+		assert.Assert(t, cmp.Equal(m.field, fieldFactory))
+		m = drive(t, m, click(m.planLeft()+10, 10+stripRows))
+		assert.Assert(t, cmp.Equal(m.focus, panePlan))
+		assert.Assert(t, cmp.Equal(m.field, fieldFactory), "no user path leaves the field on Factory with the Plan focused")
+		m = drive(t, m, factoriesMsg{})
+		assert.Check(t, cmp.Equal(m.focus, panePlan))
+		assert.Check(t, cmp.Equal(m.current(), stopPlan))
+		m = drive(t, m, shiftTab)
+		assert.Check(t, cmp.Equal(m.current(), stopCreate))
+		m = drive(t, m, shiftTab)
+		assert.Check(t, cmp.Equal(m.current(), stopRequest))
+	})
+}
+
+// toCreate reaches the Create plan button of a new plan with no factory listed.
+func toCreate(t *testing.T, m Model) Model {
+	t.Helper()
+	m = pressAll(t, m, "tab", "tab")
+	assert.Assert(t, cmp.Equal(m.current(), stopCreate))
+	return m
+}
+
+func TestCreateButtonSendsWhenBothAreFilled(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
 	m := New(context.Background(), store, "")
-	m = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
-	// A factory is listed so that ↑/↓ have a choice to move: the hint is offered only then.
-	store.FactoriesV = []Factory{{ID: "f-1", OrgID: "org-1", Name: "default"}}
+	m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
 	m = initialised(t, m)
-	assert.Check(t, cmp.Equal(m.field, fieldTitle), "the keyboard starts on Title")
-	m = drive(t, m, shiftTab)
-	assert.Check(t, cmp.Equal(m.field, fieldTitle), "shift+tab on Title moved")
-	assert.Check(t, m.titleInput.Focused(), "shift+tab on Title took the keyboard from it")
-	assert.Check(t, !strings.Contains(ansi.Strip(m.actionBar()), "shift+tab"), "shift+tab is offered on Title")
-	assert.Check(t, !strings.Contains(ansi.Strip(m.actionBar()), "↑/↓ move"), "↑/↓ are offered off Factory")
-	m = typeText(t, m, "Add")
-	assert.Check(t, cmp.Equal(m.titleInput.Value(), "Add"))
-
-	m = drive(t, m, press("tab"))
-	assert.Check(t, cmp.Equal(m.field, fieldFactory), "tab on Title did not reach Factory")
-	assert.Check(t, !m.titleInput.Focused(), "Factory has no text input, but Title has the keyboard")
-	assert.Check(t, !m.input.Focused(), "Factory has no text input, but Request has the keyboard")
-	bar := ansi.Strip(m.actionBar())
-	assert.Check(t, cmp.Contains(bar, "enter next"))
-	assert.Check(t, cmp.Contains(bar, "↑/↓ move"))
-	m = typeText(t, m, "ab")
-	assert.Check(t, cmp.Equal(m.titleInput.Value(), "Add"), "typing on Factory reached Title")
-	assert.Check(t, cmp.Equal(m.input.Value(), ""), "typing on Factory reached Request")
-
-	m = drive(t, m, shiftTab)
-	assert.Check(t, cmp.Equal(m.field, fieldTitle), "shift+tab on Factory did not go to Title")
-	assert.Check(t, m.titleInput.Focused(), "shift+tab on Factory did not give Title the keyboard")
-	m = drive(t, m, press("enter"))
-	assert.Check(t, cmp.Equal(m.field, fieldFactory), "enter on Title did not reach Factory")
-
-	m = drive(t, m, press("enter"))
-	assert.Check(t, cmp.Equal(m.field, fieldRequest), "enter on Factory did not go to Request")
-	assert.Check(t, m.input.Focused(), "enter on Factory did not give Request the keyboard")
-	assert.Check(t, cmp.Len(store.Created, 0), "enter on Factory sent the plan")
-	m = drive(t, m, shiftTab)
-	assert.Check(t, cmp.Equal(m.field, fieldFactory), "shift+tab on Request did not go to Factory")
-	m = drive(t, m, press("tab"))
-	assert.Check(t, cmp.Equal(m.field, fieldRequest), "tab on Factory did not go to Request")
-	assert.Check(t, !m.titleInput.Focused() && m.input.Focused(), "tab on Factory did not give Request the keyboard")
-	assert.Check(t, !strings.Contains(ansi.Strip(m.actionBar()), "↑/↓ move"), "↑/↓ are offered off Factory")
-	m = typeText(t, m, "ask")
-	assert.Check(t, cmp.Equal(m.input.Value(), "ask"))
-	assert.Check(t, cmp.Len(store.Created, 0), "typing in the request sent the plan")
+	m.titleInput.SetValue("Add")
+	m.input.SetValue("ask")
+	m = toCreate(t, m)
 	m = drive(t, m, press("enter"))
 	assert.Assert(t, cmp.Len(store.Created, 1))
 	assert.Check(t, cmp.Equal(store.Created[0].Title, "Add"))
 	assert.Check(t, cmp.Equal(store.Created[0].Request, "ask"))
+	assert.Check(t, m.created)
+	assert.Check(t, cmp.Equal(store.Claims, 1))
+	assert.Check(t, cmp.Equal(m.current(), stopOverview))
+}
+
+func TestTheCreateButtonKeepsTheKeyboardWhileCreating(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	m := New(context.Background(), store, "")
+	m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+	m = initialised(t, m)
+	m.titleInput.SetValue("Add")
+	m.input.SetValue("ask")
+	m = toCreate(t, m)
+	m, cmd := m.Update(press("enter")) // the create is held
+	assert.Assert(t, m.creating)
+	assert.Check(t, cmp.Equal(m.current(), stopCreate))
+	idle := lipgloss.NewStyle().Foreground(m.quiet()).Render("[ ")
+	assert.Check(t, strings.HasPrefix(strings.TrimLeft(m.createButton(), " "), idle), "the button is not drawn idle")
+	assert.Check(t, !m.keys().Send.Enabled())
+
+	for _, k := range []tea.KeyPressMsg{press("enter"), press("tab"), shiftTab, press("x")} {
+		var c tea.Cmd
+		m, c = m.Update(k)
+		assert.Check(t, c == nil, "%v returned a command", k)
+		assert.Check(t, cmp.Equal(m.current(), stopCreate), "%v moved the keyboard", k)
+	}
+	assert.Check(t, cmp.Equal(m.titleInput.Value(), "Add"))
+	assert.Check(t, cmp.Equal(m.input.Value(), "ask"))
+	assert.Check(t, !m.FocusEdge(false) && !m.FocusEdge(true))
+
+	for _, msg := range run(t, cmd) {
+		m = drive(t, m, msg)
+	}
+	assert.Check(t, m.created)
+	assert.Check(t, cmp.Len(store.Created, 1), "a second create was sent")
+}
+
+func TestTheCreateButtonIsDrawnLikeTheBoxes(t *testing.T) {
+	t.Parallel()
+	m := New(context.Background(), newFakeStore(), "")
+	m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+	m = initialised(t, m)
+	idle := lipgloss.NewStyle().Foreground(m.quiet()).Render("[ ")
+	idleButton := strings.TrimLeft(m.createButton(), " ")
+	assert.Check(t, strings.HasPrefix(idleButton, idle), "the button is not quiet while Title has the keyboard")
+	assert.Check(t, cmp.Equal(ansi.Strip(idleButton), "[ Create plan ]"))
+
+	m = toCreate(t, m)
+	focused := strings.TrimLeft(m.createButton(), " ")
+	assert.Check(t, strings.HasPrefix(focused, "["), "the focused button's bracket is not bare: %q", focused)
+	assert.Check(t, !strings.HasPrefix(focused, idle), "the focused button is drawn quiet")
+	assert.Check(t, cmp.Equal(ansi.Strip(focused), "[ Create plan ]"))
+
+	found := false
+	for _, l := range strings.Split(ansi.Strip(m.Content()), "\n") {
+		if strings.Contains(l, "╰") && strings.Contains(l, "[ Create plan ]") {
+			found = true
+		}
+	}
+	assert.Check(t, found, "no Request box bottom edge holds the button:\n%s", ansi.Strip(m.Content()))
+}
+
+func TestFooterNamesWhereTabGoes(t *testing.T) {
+	t.Parallel()
+	newPlan := func(chat bool) Model {
+		m := New(context.Background(), newFakeStore(), "").WithChatStop(chat)
+		return drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+	}
+	created := func(chat bool) Model {
+		m, _ := planModel(t)
+		return m.WithChatStop(chat)
+	}
+	for _, tc := range []struct {
+		name  string
+		model func() Model
+		tabs  int // tabs from the start
+		want  string
+	}{
+		{
+			name:  "new plan, at Plan",
+			model: func() Model { return newPlan(false) },
+			tabs:  3,
+			want:  "tab title",
+		},
+		{
+			name:  "new plan, at Plan, with chat",
+			model: func() Model { return newPlan(true) },
+			tabs:  3,
+			want:  "tab chat",
+		},
+		{
+			name:  "created, at Overview",
+			model: func() Model { return created(false) },
+			want:  "tab plan",
+		},
+		{
+			name:  "created, at Plan",
+			model: func() Model { return created(false) },
+			tabs:  1,
+			want:  "tab overview",
+		},
+		{
+			name:  "created, at Plan, with chat",
+			model: func() Model { return created(true) },
+			tabs:  1,
+			want:  "tab chat",
+		},
+		{
+			name:  "created, at Overview, with chat",
+			model: func() Model { return created(true) },
+			want:  "tab plan",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := tc.model()
+			for range tc.tabs {
+				m = drive(t, m, press("tab"))
+			}
+			assert.Check(t, cmp.Contains(ansi.Strip(m.actionBar()), tc.want))
+			assert.Check(t, !strings.Contains(ansi.Strip(m.actionBar()), "shift+tab"))
+		})
+	}
+
+	m, _ := planModel(t)
+	m = drive(t, m, press("?"))
+	list := ansi.Strip(m.Content())
+	assert.Check(t, regexp.MustCompile(`tab +next`).MatchString(list), list)
+	assert.Check(t, regexp.MustCompile(`shift\+tab +previous`).MatchString(list), list)
+	assert.Check(t, !strings.Contains(list, "tab plan") && !strings.Contains(list, "tab overview"))
+}
+
+func TestTabIgnoresWhatIsOpen(t *testing.T) {
+	t.Parallel()
+	edges := func(t *testing.T, m Model, want bool, label string) {
+		t.Helper()
+		assert.Check(t, cmp.Equal(m.FocusEdge(false), want), "%s: FocusEdge(false)", label)
+		assert.Check(t, cmp.Equal(m.FocusEdge(true), want), "%s: FocusEdge(true)", label)
+	}
+	both := func(t *testing.T, m Model) Model {
+		t.Helper()
+		m = drive(t, m, press("tab"))
+		return drive(t, m, shiftTab)
+	}
+
+	t.Run("key list", func(t *testing.T) {
+		t.Parallel()
+		m := drive(t, idlePlanInPlan(t), press("?"))
+		edges(t, m, false, "key list")
+		m = both(t, m)
+		assert.Check(t, m.showKeys)
+		assert.Check(t, cmp.Equal(m.current(), stopPlan))
+	})
+	t.Run("full screen", func(t *testing.T) {
+		t.Parallel()
+		m := drive(t, idlePlanInPlan(t), ctrlX)
+		assert.Assert(t, m.zoomed)
+		edges(t, m, false, "full screen")
+		m = both(t, m)
+		assert.Check(t, m.zoomed)
+		assert.Check(t, cmp.Equal(m.current(), stopPlan))
+	})
+	t.Run("end reason prompt", func(t *testing.T) {
+		t.Parallel()
+		store := newFakeStore()
+		m := endScreen(t, store, "refine-proposal", "address-comments", "end")
+		assert.Assert(t, cmp.Equal(m.current(), stopPlan), "the plan opens on the Plan")
+		m = drive(t, m, press("x"))
+		assert.Assert(t, m.askingReason)
+		at := m.current()
+		edges(t, m, false, "prompt")
+		m = drive(t, m, press("tab"))
+		assert.Check(t, !m.askingReason)
+		assert.Check(t, cmp.Len(store.Ended, 0))
+		assert.Check(t, cmp.Equal(m.current(), at))
+		assert.Check(t, m.FocusEdge(false))
+	})
+	t.Run("confirmation", func(t *testing.T) {
+		t.Parallel()
+		m, store := planModel(t)
+		m = drive(t, m, press("tab"))
+		m = drive(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		assert.Assert(t, m.confirming)
+		edges(t, m, false, "confirmation")
+		m = drive(t, m, press("tab"))
+		assert.Check(t, !m.confirming)
+		assert.Check(t, cmp.Equal(store.Approved, 0))
+		assert.Check(t, cmp.Len(store.DesignApproved, 0))
+		assert.Check(t, cmp.Equal(m.current(), stopPlan))
+		assert.Check(t, m.FocusEdge(false))
+	})
+	t.Run("comment editor", func(t *testing.T) {
+		t.Parallel()
+		m := drive(t, idlePlanInPlan(t), press("c"))
+		m = typeText(t, m, "too vague")
+		assert.Assert(t, m.commenting)
+		edges(t, m, false, "comment editor")
+		m = both(t, m)
+		assert.Check(t, m.commenting)
+		assert.Check(t, cmp.Equal(m.commentInput.Value(), "too vague"))
+		assert.Check(t, cmp.Equal(m.current(), stopPlan))
+	})
+}
+
+// idlePlanInPlan is a created plan with the keyboard in the Plan pane.
+func idlePlanInPlan(t *testing.T) Model {
+	t.Helper()
+	return drive(t, idlePlan(t), press("tab"))
+}
+
+func TestFocusEdgeAndEnd(t *testing.T) {
+	t.Parallel()
+	m := New(context.Background(), newFakeStore(), "")
+	m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+	m = initialised(t, m)
+	for _, s := range []stop{stopTitle, stopRequest, stopCreate, stopPlan} {
+		assert.Check(t, cmp.Equal(m.FocusEdge(false), s == stopPlan), "forward edge at %v", s)
+		assert.Check(t, cmp.Equal(m.FocusEdge(true), s == stopTitle), "back edge at %v", s)
+		m = drive(t, m, press("tab"))
+	}
+	m, _ = m.FocusEnd(false)
+	assert.Check(t, cmp.Equal(m.current(), stopTitle))
+	assert.Check(t, m.titleInput.Focused())
+	m, _ = m.FocusEnd(true)
+	assert.Check(t, cmp.Equal(m.current(), stopPlan))
+
+	c := idlePlan(t)
+	assert.Check(t, cmp.Equal(c.current(), stopOverview))
+	assert.Check(t, !c.FocusEdge(false) && c.FocusEdge(true))
+	c = drive(t, c, press("tab"))
+	assert.Check(t, c.FocusEdge(false) && !c.FocusEdge(true))
+	c, _ = c.FocusEnd(false)
+	assert.Check(t, cmp.Equal(c.current(), stopOverview))
+	c, _ = c.FocusEnd(true)
+	assert.Check(t, cmp.Equal(c.current(), stopPlan))
+	c, _ = c.FocusEnd(false)
+	assert.Check(t, cmp.Equal(c.current(), stopOverview))
+}
+
+func TestSetKeyboardOffDrawsNoFocus(t *testing.T) {
+	t.Parallel()
+	m := New(context.Background(), newFakeStore(), "")
+	m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+	m = initialised(t, m)
+	m = drive(t, m, press("tab"))
+	m = typeText(t, m, "ask")
+	m, _ = m.SetKeyboard(false)
+	assert.Check(t, cmp.Equal(m.current(), stopRequest))
+	assert.Check(t, !m.titleInput.Focused() && !m.input.Focused())
+	assert.Check(t, cmp.Equal(m.input.Value(), "ask"))
+	var cmd tea.Cmd
+	m, cmd = m.SetKeyboard(true)
+	for _, msg := range run(t, cmd) {
+		m = drive(t, m, msg)
+	}
+	assert.Check(t, cmp.Equal(m.current(), stopRequest))
+	assert.Check(t, m.input.Focused())
+	assert.Check(t, cmp.Equal(m.input.Value(), "ask"))
+
+	t.Run("a created plan in Plan", func(t *testing.T) {
+		t.Parallel()
+		p := idlePlanInPlan(t)
+		p = drive(t, p, press("j"))
+		cur := p.cursor
+		p, _ = p.SetKeyboard(false)
+		assert.Check(t, cmp.Equal(p.cursor, cur))
+		assert.Check(t, cmp.Equal(p.current(), stopPlan))
+		assert.Check(t, !p.has(panePlan))
+		p, _ = p.SetKeyboard(true)
+		assert.Check(t, cmp.Equal(p.cursor, cur))
+		assert.Check(t, cmp.Equal(p.current(), stopPlan))
+		assert.Check(t, p.has(panePlan))
+	})
+	t.Run("an open comment editor", func(t *testing.T) {
+		t.Parallel()
+		p := drive(t, idlePlanInPlan(t), press("c"))
+		p = typeText(t, p, "too vague")
+		p, _ = p.SetKeyboard(false)
+		assert.Check(t, p.commenting && !p.commentInput.Focused())
+		p, _ = p.SetKeyboard(true)
+		assert.Check(t, p.commenting)
+		assert.Check(t, cmp.Equal(p.commentInput.Value(), "too vague"))
+		assert.Check(t, p.commentInput.Focused())
+	})
+}
+
+func TestNarrowTabFollowsTheRing(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.TextV, store.UnitsV = planWithUnits, planWithUnitsRead
+	m := New(context.Background(), store, "")
+	m = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = refreshed(t, m)
+	m.titleInput.SetValue("Add")
+	m.input.SetValue("ask")
+	m = toCreate(t, m)
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "[ Create plan ]"))
+
+	m = drive(t, m, press("tab"))
+	assert.Check(t, cmp.Equal(m.focus, panePlan))
+	assert.Check(t, cmp.Equal(m.current(), stopPlan))
+	view := ansi.Strip(m.Content())
+	assert.Check(t, cmp.Contains(view, "Which timeout caps the wait?"))
+	assert.Check(t, !strings.Contains(view, "[ Create plan ]"))
+
+	m = drive(t, m, shiftTab)
+	assert.Check(t, cmp.Equal(m.focus, paneOverview))
+	assert.Check(t, cmp.Equal(m.current(), stopCreate))
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "[ Create plan ]"))
+	assert.Check(t, !strings.HasPrefix(strings.TrimLeft(m.createButton(), " "), lipgloss.NewStyle().Foreground(m.quiet()).Render("[ ")))
 }
 
 // An empty or blank title or request sends nothing, and the screen says which
@@ -498,42 +989,50 @@ func TestCreateNeedsTitleAndRequest(t *testing.T) {
 		title   string
 		request string
 		want    string
+		// viaButton also runs it with enter on the Create plan button.
+		viaButton bool
 	}{
 		{
-			name:    "no title",
-			title:   "",
-			request: "ask",
-			want:    "Add a title.",
+			name:      "no title",
+			title:     "",
+			request:   "ask",
+			want:      "Add a title.",
+			viaButton: true,
 		},
 		{
-			name:    "no request",
-			title:   "Title",
-			request: "",
-			want:    "Add a request.",
+			name:      "no request",
+			title:     "Title",
+			request:   "",
+			want:      "Add a request.",
+			viaButton: true,
 		},
 		{
-			name:    "neither",
-			title:   "",
-			request: "",
-			want:    "Add a title and a request.",
+			name:      "neither",
+			title:     "",
+			request:   "",
+			want:      "Add a title and a request.",
+			viaButton: true,
 		},
 		{
-			name:    "blank title",
-			title:   "   ",
-			request: "ask",
-			want:    "Add a title.",
+			name:      "blank title",
+			title:     "   ",
+			request:   "ask",
+			want:      "Add a title.",
+			viaButton: true,
 		},
 		{
-			name:    "blank request",
-			title:   "Title",
-			request: " \t ",
-			want:    "Add a request.",
+			name:      "blank request",
+			title:     "Title",
+			request:   " \t ",
+			want:      "Add a request.",
+			viaButton: true,
 		},
 		{
-			name:    "blank both",
-			title:   "  ",
-			request: "  ",
-			want:    "Add a title and a request.",
+			name:      "blank both",
+			title:     "  ",
+			request:   "  ",
+			want:      "Add a title and a request.",
+			viaButton: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -550,6 +1049,29 @@ func TestCreateNeedsTitleAndRequest(t *testing.T) {
 			assert.Check(t, cmp.Equal(store.Claims, 0))
 			assert.Check(t, cmp.Equal(m.status, tc.want))
 			assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), tc.want))
+			assert.Check(t, !m.created && !m.creating)
+		})
+		if !tc.viaButton {
+			continue
+		}
+		t.Run(tc.name+", via the button", func(t *testing.T) {
+			t.Parallel()
+			store := newFakeStore()
+			m := New(context.Background(), store, "")
+			m = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
+			m = initialised(t, m)
+			m.titleInput.SetValue(tc.title)
+			m.input.SetValue(tc.request)
+			m = pressAll(t, m, "tab", "tab")                        // Title, Request, Create plan: no factory is listed
+			title, request := m.titleInput.Value(), m.input.Value() // as the inputs hold them
+			assert.Assert(t, cmp.Equal(m.current(), stopCreate))
+			m = drive(t, m, press("enter"))
+			assert.Check(t, cmp.Len(store.Created, 0))
+			assert.Check(t, cmp.Equal(store.Claims, 0))
+			assert.Check(t, cmp.Equal(m.status, tc.want))
+			assert.Check(t, cmp.Equal(m.current(), stopCreate))
+			assert.Check(t, cmp.Equal(m.titleInput.Value(), title))
+			assert.Check(t, cmp.Equal(m.input.Value(), request))
 			assert.Check(t, !m.created && !m.creating)
 		})
 	}
@@ -603,6 +1125,29 @@ func TestCreateFails(t *testing.T) {
 	assert.Check(t, cmp.Len(store.Created, 1))
 	assert.Check(t, m.created)
 	assert.Check(t, cmp.DeepEqual(store.FactoryIDs, []string{"f-1"}), "the send after the failure did not send the choice")
+
+	// From the Create plan button the failure leaves the keyboard on it, and
+	// enter retries.
+	store2 := newFakeStore()
+	store2.CreateErr = errors.New("factory is down")
+	b := New(context.Background(), store2, "")
+	b = drive(t, b, tea.WindowSizeMsg{Width: 120, Height: 40})
+	b = initialised(t, b)
+	b.titleInput.SetValue("Title")
+	b.input.SetValue("ask")
+	b = pressAll(t, b, "tab", "tab")
+	assert.Assert(t, cmp.Equal(b.current(), stopCreate))
+	b = drive(t, b, press("enter"))
+	assert.Check(t, cmp.Contains(ansi.Strip(b.Content()), "Could not create the plan: factory is down"))
+	assert.Check(t, cmp.Equal(b.current(), stopCreate))
+	assert.Check(t, cmp.Equal(b.titleInput.Value(), "Title"))
+	assert.Check(t, cmp.Equal(b.input.Value(), "ask"))
+	assert.Check(t, cmp.Equal(b.factory, 0))
+	assert.Check(t, cmp.Equal(store2.Claims, 0))
+	store2.CreateErr = nil
+	b = drive(t, b, press("enter"))
+	assert.Check(t, b.created)
+	assert.Check(t, cmp.Len(store2.Created, 1))
 }
 
 // Creating the plan has the default worker claim it, and the flow that is read
@@ -2079,8 +2624,11 @@ func TestInputBoxesAreBelowThePaneAccent(t *testing.T) {
 	}
 
 	for _, dark := range []bool{true, false} {
-		m := New(context.Background(), newFakeStore(), "").WithTerminal(dark, false)
+		store := newFakeStore()
+		store.FactoriesV = []Factory{{ID: "f-1", OrgID: "org-1", Name: "default"}}
+		m := New(context.Background(), store, "").WithTerminal(dark, false)
 		m = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
+		m = initialised(t, m)
 		// The title has the keyboard: the pane's own gutter is the accent, the
 		// title's box one step down, dim, and the others' quiet.
 		check(t, m, "Title", m.brand(), lipgloss.NoColor{}, fmt.Sprintf("dark=%v title focused", dark))
@@ -2097,12 +2645,31 @@ func TestInputBoxesAreBelowThePaneAccent(t *testing.T) {
 		check(t, m, "Factory", m.brand(), m.quiet(), fmt.Sprintf("dark=%v request focused", dark))
 		check(t, m, "Request", m.brand(), lipgloss.NoColor{}, fmt.Sprintf("dark=%v request focused", dark))
 
+		// The Create plan button has the keyboard: every box is quiet, the
+		// pane's gutter is still the accent.
+		m = drive(t, m, press("tab"))
+		check(t, m, "Title", m.brand(), m.quiet(), fmt.Sprintf("dark=%v create focused", dark))
+		check(t, m, "Factory", m.brand(), m.quiet(), fmt.Sprintf("dark=%v create focused", dark))
+		check(t, m, "Request", m.brand(), m.quiet(), fmt.Sprintf("dark=%v create focused", dark))
+
 		// Tab moves the keyboard to the plan pane: the pane's gutter goes
 		// quiet, and the boxes follow it to quiet too.
 		m = drive(t, m, press("tab"))
 		check(t, m, "Title", m.quiet(), m.quiet(), fmt.Sprintf("dark=%v plan focused", dark))
 		check(t, m, "Factory", m.quiet(), m.quiet(), fmt.Sprintf("dark=%v plan focused", dark))
 		check(t, m, "Request", m.quiet(), m.quiet(), fmt.Sprintf("dark=%v plan focused", dark))
+
+		// While the host's chat has the keyboard nothing on the screen is
+		// drawn focused.
+		m = drive(t, m, shiftTab)
+		m = drive(t, m, shiftTab) // Request
+		assert.Assert(t, cmp.Equal(m.current(), stopRequest))
+		m, _ = m.SetKeyboard(false)
+		check(t, m, "Title", m.quiet(), m.quiet(), fmt.Sprintf("dark=%v away", dark))
+		check(t, m, "Factory", m.quiet(), m.quiet(), fmt.Sprintf("dark=%v away", dark))
+		check(t, m, "Request", m.quiet(), m.quiet(), fmt.Sprintf("dark=%v away", dark))
+		quietBracket := lipgloss.NewStyle().Foreground(m.quiet()).Render("[ ")
+		assert.Check(t, strings.HasPrefix(m.createButton(), quietBracket), "the button is drawn focused while away")
 	}
 }
 
@@ -2264,7 +2831,7 @@ func TestNewlineHintMatchesTheTerminal(t *testing.T) {
 	t.Parallel()
 	m := New(context.Background(), newFakeStore(), "")
 	m = drive(t, m, tea.WindowSizeMsg{Width: 160, Height: 30})
-	m = pressAll(t, m, "tab", "tab") // to the request, which has a new line to type
+	m = drive(t, m, press("tab")) // to the request, which has a new line to type
 	if view := ansi.Strip(m.Content()); !strings.Contains(view, "ctrl+j new line") {
 		t.Errorf("a terminal that sends shift+enter as enter should be told ctrl+j:\n%s", view)
 	}
@@ -4617,7 +5184,7 @@ func TestQQuitsFromThePlanOnly(t *testing.T) {
 	if got := request.titleInput.Value(); got != "q" {
 		t.Errorf("q in the title typed %q, want q", got)
 	}
-	request = pressAll(t, request, "tab", "tab")
+	request = drive(t, request, press("tab"))
 	request, cmd = request.Update(press("q"))
 	if _, ok := closedBy(cmd); ok {
 		t.Error("q in the request quit")
@@ -4640,6 +5207,20 @@ func TestQQuitsFromThePlanOnly(t *testing.T) {
 	if _, ok := closedBy(cmd); !ok {
 		t.Error("q in the plan did not quit")
 	}
+
+	// On the Create plan button q is neither a quit nor a letter.
+	create := New(context.Background(), newFakeStore(), "")
+	create = drive(t, create, tea.WindowSizeMsg{Width: 140, Height: 40})
+	create.titleInput.SetValue("Add")
+	create.input.SetValue("ask")
+	create = pressAll(t, create, "tab", "tab")
+	assert.Assert(t, cmp.Equal(create.current(), stopCreate))
+	create, cmd = create.Update(press("q"))
+	_, quit := closedBy(cmd)
+	assert.Check(t, !quit, "q on Create plan quit")
+	assert.Check(t, cmp.Equal(create.current(), stopCreate))
+	assert.Check(t, cmp.Equal(create.titleInput.Value(), "Add"))
+	assert.Check(t, cmp.Equal(create.input.Value(), "ask"))
 }
 
 func TestQuestionMarkIsTypedWhereTextIs(t *testing.T) {
@@ -4649,7 +5230,7 @@ func TestQuestionMarkIsTypedWhereTextIs(t *testing.T) {
 	request = drive(t, request, press("?"))
 	assert.Check(t, cmp.Equal(request.titleInput.Value(), "?"))
 	assert.Check(t, !request.showKeys)
-	request = pressAll(t, request, "tab", "tab", "?")
+	request = pressAll(t, request, "tab", "?")
 	assert.Check(t, cmp.Equal(request.input.Value(), "?"))
 	assert.Check(t, !request.showKeys)
 
@@ -4785,7 +5366,7 @@ func TestOverviewKeys(t *testing.T) {
 		m := New(context.Background(), newFakeStore(), "")
 		m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
 		m = refreshed(t, m)
-		m = pressAll(t, m, "tab", "tab") // to the request
+		m = drive(t, m, press("tab")) // to the request
 		m = typeText(t, m, "fp")
 		m = drive(t, m, press("left"))
 		m = drive(t, m, press("left"))

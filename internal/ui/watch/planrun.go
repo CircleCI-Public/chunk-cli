@@ -205,7 +205,7 @@ func (m Model) openPlanID(id, title string) (tea.Model, tea.Cmd) {
 			m.planKey, m.planScreen = key, &ws.screen
 			m.planOpen, m.flowsOpen = true, false
 			m.frame.Clear()
-			return m, nil
+			return m.syncChat()
 		}
 	}
 	if m.planner == nil {
@@ -247,6 +247,8 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 	}
 	col := m.layout().column() // planOpen is not yet set, and the column does not depend on it
 	screen, cmd := screen.Update(tea.WindowSizeMsg{Width: col.Dx(), Height: col.Dy()})
+	screen, keys := screen.WithChatStop(m.chatInRing()).SetKeyboard(!m.chatFocused)
+	cmd = tea.Batch(cmd, keys)
 	m.planSeq++
 	ws := &planWorkspace{screen: screen, store: msg.store, root: msg.root}
 	m.planWorkspaces[m.planSeq] = ws
@@ -271,7 +273,8 @@ func (m Model) showFlows() (Model, tea.Cmd) {
 		ws.screen = ws.screen.HideKeys()
 		*m.flows = m.flows.Select(ws.store.ID())
 	}
-	return m, m.flows.Refresh()
+	m, sync := m.syncChat()
+	return m, tea.Batch(m.flows.Refresh(), sync)
 }
 
 func (m Model) updateWithPlan(msg tea.Msg) (tea.Model, tea.Cmd) {

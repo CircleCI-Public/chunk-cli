@@ -754,7 +754,7 @@ func (m *Model) drawPlan() {
 		if editing {
 			ci = -1
 		}
-		marked := m.selected(i) && m.focus == panePlan
+		marked := m.selected(i) && m.has(panePlan)
 		g := m.gutter(marked, ci >= 0 || editing)
 		if i > 0 && !joinsPrevious(m.blocks[i-1].block, b.block) {
 			// The blank line between two blocks of one comment or one
@@ -798,7 +798,7 @@ func (m *Model) drawOrphans(lines []string, w int) []string {
 	for k, ci := range orphans {
 		s := len(m.blocks) + k
 		editing := m.commenting && m.cursor == s
-		g := m.gutter(s == m.cursor && m.focus == panePlan, true)
+		g := m.gutter(s == m.cursor && m.has(panePlan), true)
 		m.blockTop[s] = len(lines)
 		lines = append(lines, g+"  "+ui.HelperStyle.Render(excerpt(m.comments[ci].quote, w-2)))
 		for _, l := range m.commentLines(ci, editing, w-4) {
@@ -819,7 +819,7 @@ func (m *Model) drawResolved(lines []string, w int) []string {
 	base := len(m.blocks) + len(m.orphans())
 	for k, c := range m.resolved {
 		s := base + k
-		g := m.gutter(s == m.cursor && m.focus == panePlan, true)
+		g := m.gutter(s == m.cursor && m.has(panePlan), true)
 		m.blockTop[s] = len(lines)
 		lines = append(lines, g+"  "+m.style(m.dim()).Render(excerpt(c.quote, w-2)))
 		for _, l := range m.dimCard("resolved", c.text, w-4) {
@@ -853,7 +853,7 @@ func (m *Model) planFooter() string {
 	case m.selecting() && !m.commenting:
 		lo, hi := m.selection()
 		return "  " + ui.HelperStyle.Render(fmt.Sprintf("%d parts selected · c to comment on them", hi-lo+1))
-	case queued == 0 && open == 0 && m.focus == panePlan && !m.commenting:
+	case queued == 0 && open == 0 && m.has(panePlan) && !m.commenting:
 		return "  " + ui.HelperStyle.Render("c to comment on the highlighted part")
 	case queued == 0 && open == 0:
 		return ""

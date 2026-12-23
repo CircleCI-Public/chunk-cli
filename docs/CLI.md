@@ -265,9 +265,9 @@ chunk
 - **Keys in `chunk ui` and `chunk factory plan` follow one set of rules**, so
   a key means the same thing on both screens. `↑↓` and `j k` move,
   `g`/`G` and `home`/`end` go to the first and last, `pgup`/`pgdn` page and
-  `ctrl+u`/`ctrl+d` page by half, on every list and pane. `?` shows every key the screen answers to; `?` or `esc` closes it. `enter` goes in or confirms and `esc` goes
+  `ctrl+u`/`ctrl+d` page by half, on every list and pane. `?` shows every key the screen answers to; `?` or `esc` closes it. `tab` moves the keyboard to the next control on a screen and `shift+tab` to the previous one, wrapping at both ends, in the order the screen is drawn: on Flows the list; on a plan its Overview, then its plan (a new plan's form first: Title, Factory, Request, Create plan); and last the chat, while one is shown beside the screen. A control that is hidden or has nothing to do is skipped; a screen with one control does nothing on `tab`, and neither does a chat that covers the screen. The key list, full screen, a question and an open comment keep the keyboard, and `tab` does not leave them. Footer hints name where `tab` goes next. `enter` goes in or confirms and `esc` goes
   back one level, cancelling a comment, selection or prompt first when there is one; `esc` never quits, so where there is nowhere to go back to it does nothing. `q`, wherever no text is being typed, closes the screen: a plan opened from the list goes back to it, and the list, or a screen run on its own, quits. `ctrl+c` always quits, from any screen; where that would drop unsent comments or a request it asks for a second press first, naming each plan that holds them and what it holds. `ctrl+o` shows a chat beside any
-  screen, and hides it. `ctrl+x` shows the pane with the keyboard full
+  screen, or gives it the keyboard, and hides it from there. `ctrl+x` shows the pane with the keyboard full
   screen, without the other panes, borders or footer, and gives the mouse back
   to the terminal so its own selection copies the text; `ctrl+x` or `esc`
   brings the screen back. In full screen only the scroll keys (`↑↓ j k`,
@@ -376,8 +376,10 @@ chunk
   or a stage, or, from `chunk ui`, opens a related plan. The right pane is
   the plan, rendered as markdown (a markdown link is underlined and opens its
   URL in terminals that support hyperlinks; only `http` and `https` links
-  do). `tab` moves the keyboard between the two. The keyboard starts in the
-  plan while the plan is being planned, and in the Overview after.
+  do). `tab` moves the keyboard from the Overview to the plan and from the
+  plan back, and `shift+tab` goes the other way; on a new plan the form comes
+  first, as below. The keyboard starts in the plan while the plan is being
+  planned, and in the Overview after.
 
   While a worker holds the plan, the Overview shows what the worker is doing:
   its hostname and whether it is live (`<hostname> · not live` when it is
@@ -428,8 +430,13 @@ chunk
   keyboard starts on Title; `tab` or `enter` there reaches Factory, where the
   box opens into every factory you can view, sorted by name, with `>` on the
   chosen one, and `↑`/`↓` move the choice (they do not wrap). `tab` or `enter`
-  goes on to Request and closes the box to the choice; `shift+tab` goes up one
-  box and does nothing on Title. Factories that share a name, in
+  goes on to Request and closes the box to the choice; `shift+tab` goes back one
+  box, and from Title wraps to the plan. The box is skipped while the factories
+  are still being listed and when there is none to choose but `Org default`,
+  so `tab` or `enter` on Title reaches Request. After Request, `tab` reaches
+  the `Create plan` button, and `enter` on it creates the plan, as `enter` in
+  Request does; with no title or request it says which is missing and the
+  keyboard stays on the button. Factories that share a name, in
   different orgs, show with the first 8 characters of their org's ID. If chunk
   cannot list the factories, the box says `could not list factories` beside
   `Org default`. A plan that already exists shows no Factory box.
@@ -652,10 +659,10 @@ chunk
   `task_request`, `plan_block` and `plan_resolve`. It runs nothing else that
   changes anything: it does not plan, claim, edit plan text or add comments;
   for those it says what to comment or which key to press. `esc` gives the
-  keyboard back to the screen beside the chat, which keeps showing and reading
-  the conversation, and `ctrl+o` gives it back to the chat; `ctrl+o` in the
-  chat hides it, and the screen gets its width back. Below 100 columns the
-  chat covers the screen instead, and `esc` hides it. Clicking either side
+  keyboard back to the control on the screen that had it, and the screen, which
+  keeps showing, reads the conversation; `ctrl+o` gives it back to the chat;
+  `ctrl+o` in the chat hides it, and the screen gets its width back. Below 100
+  columns the chat covers the screen instead, and `esc` hides it. Clicking either side
   gives it the keyboard, and the wheel scrolls the side under the pointer. Dragging the mouse over any text in the chat
   (the header, the conversation, the status line and the input) selects it and
   puts it on the clipboard when the button is let go, as on a plan's screen,

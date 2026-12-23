@@ -96,5 +96,6 @@ func (m Model) resize() (Model, tea.Cmd) {
 		m, cmd = m.focusChat()
 		cmds = append(cmds, cmd)
 	}
-	return m, tea.Batch(cmds...)
+	m, sync := m.syncChat()
+	return m, tea.Batch(append(cmds, sync)...)
 }

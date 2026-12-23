@@ -39,6 +39,8 @@ type fakePlans struct {
 	flow *plan.Flow
 	// release, when set, holds each create until it is closed.
 	release chan struct{}
+	// factories are the factories the store lists.
+	factories []plan.Factory
 }
 
 // fakePlanStore is a plan.Store whose text never changes; these tests do not
@@ -50,11 +52,14 @@ type fakePlanStore struct {
 	text, id, newID, title string
 	units                  []plan.Unit
 	flow                   *plan.Flow
+	factories              []plan.Factory
 }
 
 func (f *fakePlanStore) ID() string { return f.id }
 
-func (f *fakePlanStore) Factories(context.Context) ([]plan.Factory, error) { return nil, nil }
+func (f *fakePlanStore) Factories(context.Context) ([]plan.Factory, error) {
+	return f.factories, nil
+}
 
 func (f *fakePlanStore) Create(ctx context.Context, title, request, _ string) error {
 	if f.f.release != nil {
@@ -147,7 +152,7 @@ func (f *fakePlans) planner(_ context.Context, root, id string) (OpenedPlan, err
 		root = ""
 	}
 	return OpenedPlan{
-		Store: &fakePlanStore{f: f, text: f.plan, id: id, newID: f.newID, title: f.title, units: f.units, flow: f.flow},
+		Store: &fakePlanStore{f: f, text: f.plan, id: id, newID: f.newID, title: f.title, units: f.units, flow: f.flow, factories: f.factories},
 		Root:  root,
 	}, nil
 }
@@ -311,6 +316,16 @@ func TestFlowsKeys(t *testing.T) {
 		assert.Check(t, next.flowsOpen && !next.planOpen, "%s left Flows", k.String())
 		assert.Check(t, cmp.Equal(screen(next), before), "%s changed the screen", k.String())
 	}
+	// With a chat beside the list, tab gives the chat the keyboard.
+	c := chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
+	c, _ = pressKey(openChat(t, c), esc)
+	assert.Check(t, cmp.Contains(screen(c), "tab chat"))
+	assert.Check(t, cmp.Contains(screen(c), "▶ Alpha"))
+	c, _ = pressKey(c, tea.KeyPressMsg{Code: tea.KeyTab})
+	assert.Check(t, c.chatFocused && c.flowsOpen, "tab did not give the chat the keyboard")
+	c, _ = pressKey(c, tea.KeyPressMsg{Code: tea.KeyDown})
+	assert.Check(t, cmp.Contains(screen(c), "▶ Alpha"), "the list reacted to down")
+
 	for _, k := range []tea.KeyPressMsg{{Code: 'q', Text: "q"}} {
 		_, ask := pressKey(m, k)
 		assert.Assert(t, ask != nil, "%s did nothing", k.String())
@@ -326,8 +341,7 @@ func TestFlowsKeys(t *testing.T) {
 func createPlan(t *testing.T, m Model, title, request string) Model {
 	t.Helper()
 	m = typeInto(m, title)
-	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter}) // to Factory
-	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter}) // to the request
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter}) // to the request: the fake lists no factories
 	m = typeInto(m, request)
 	m, create := pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	assert.Assert(t, create != nil, "enter sends the title and request")
@@ -534,6 +548,48 @@ func TestApprovingThePlanKeepsItsScreen(t *testing.T) {
 	assert.Check(t, !strings.Contains(out, "Runs"), "the screen names Runs:\n%s", out)
 	// The Overview has the keyboard, so its cursor is on the Building stage.
 	assert.Check(t, cmp.Contains(out, "▶ ◉ Building"), "the Overview does not have the keyboard:\n%s", out)
+
+	// An approval that lands while the chat has the keyboard leaves it there, and
+	// the screen draws no focus until esc gives it back.
+	t.Run("the chat has the keyboard", func(t *testing.T) {
+		f := &fakePlans{newID: "plan-1", plan: "# The plan\n\n## 5. Units\n\n### Unit 1: Add the flag\n"}
+		f.units = []plan.Unit{{Name: "Unit 1: Add the flag"}}
+		f.flow = &plan.Flow{
+			State: "refine-units", WaitingOn: "human",
+			Events: []string{"address-comments", "approve-for-building"},
+			Next: []plan.Step{
+				{Actor: "human", Event: "address-comments"},
+				{Actor: "human", Event: "approve-for-building", Required: true},
+			},
+			Worker: &plan.Worker{ID: "w1", Hostname: "scotts-mbp", Live: true},
+		}
+		m := resized(chatModel(t, f, &fakeChat{}), 140)
+		m = openPlanScreen(t, m)
+		m = createPlan(t, m, "Add a flag", "add a flag")
+		m = deliver(t, m, workspaceCmd(m.planKey, m.planScreen.Poll()))
+		// The approval is started on the screen, and lands after ctrl+o.
+		m, _ = pressKey(m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		m, cmd := pressKey(m, tea.KeyPressMsg{Code: 'y', Text: "y"})
+		batch, ok := cmd().(tea.BatchMsg)
+		assert.Assert(t, ok && len(batch) == 2, "y did not start the approval")
+		m, _ = pressKey(m, ctrlO)
+		assert.Assert(t, m.chatFocused)
+
+		// The approval's result: the screen answers with BuildingMsg and a refresh.
+		next, buildingCmd := m.Update(batch[0]())
+		m = deliver(t, next.(Model), buildingCmd)
+		m = deliver(t, m, workspaceCmd(m.planKey, m.planScreen.Poll()))
+		assert.Check(t, m.chatFocused, "the approval took the keyboard from the chat")
+		off, _ := m.planScreen.SetKeyboard(false)
+		assert.Check(t, cmp.Equal(m.planScreen.Content(), off.Content()))
+		assert.Check(t, cmp.Contains(screen(m), "Approved · scotts-mbp is building it"))
+
+		m, _ = pressKey(m, esc)
+		assert.Check(t, !m.chatFocused)
+		assert.Check(t, cmp.Contains(screen(m), "▶ ◉ Building"))
+		on, _ := m.planScreen.SetKeyboard(true)
+		assert.Check(t, cmp.Equal(m.planScreen.Content(), on.Content()))
+	})
 }
 
 // A ClosedMsg for an approved plan goes back to Flows, as one for a plan
@@ -997,7 +1053,7 @@ func TestQuestionMarkListsEveryKey(t *testing.T) {
 		assert.Check(t, cmp.Contains(got, "half page"), got)
 		assert.Check(t, cmp.Contains(got, "q quit"), got)
 		assert.Check(t, cmp.Contains(got, "? close"), got)
-		assert.Check(t, !strings.Contains(got, "preview"), got)
+		assert.Check(t, !strings.Contains(got, "preview ·"), got) // the pane; the key list names "full screen preview"
 		click := tea.MouseClickMsg{X: 5, Y: 6, Button: tea.MouseLeft}
 		next, _ := m.Update(click)
 		assert.Check(t, cmp.Equal(screen(next.(Model)), got))
