@@ -2202,3 +2202,77 @@ func TestPreviewShowsTheLogoWithNoFlowSelected(t *testing.T) {
 		})
 	}
 }
+
+func TestFocusRing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDriver(t, fixed(circleci.Flow{ID: "a", Title: "A"}), preview)
+		d.send(tea.WindowSizeMsg{Width: 120, Height: 35})
+		d.load()
+
+		// A ring of one: every key press is at the edge, both ways, and tab does nothing here.
+		assert.Check(t, d.m.FocusEdge(false))
+		assert.Check(t, d.m.FocusEdge(true))
+		for _, k := range []tea.KeyPressMsg{press(tea.KeyTab), {Code: tea.KeyTab, Mod: tea.ModShift}} {
+			_, cmd := d.m.Update(k)
+			assert.Check(t, cmd == nil, "%s did something", k.String())
+		}
+		assert.Check(t, !strings.Contains(d.content(), "tab chat"), "tab chat is offered with no chat")
+
+		// A modal interaction is never at the edge: the key list, the delete question, full screen.
+		d.send(press('?'))
+		assert.Check(t, !d.m.FocusEdge(false) && !d.m.FocusEdge(true), "the key list is at the edge")
+		d.send(press('?'))
+		d.send(press('X'))
+		assert.Check(t, !d.m.FocusEdge(false), "the delete question is at the edge")
+		d.send(press('n')) // anything but y answers no
+		d.send(ctrlX)
+		assert.Assert(t, d.m.Zoomed())
+		d.step() // render at the full width
+		assert.Check(t, !d.m.FocusEdge(false), "full screen is at the edge")
+		d.send(ctrlX)
+		assert.Check(t, d.m.FocusEdge(false))
+
+		// The hint names the chat once the host says it follows the list.
+		d.m = d.m.WithChatKey().WithChatStop(true)
+		assert.Check(t, cmp.Contains(d.content(), "tab chat"))
+		// The footer drops the ctrl+x hint first, so it shows only with room to spare.
+		d.send(tea.WindowSizeMsg{Width: 140, Height: 35})
+		assert.Check(t, cmp.Contains(d.content(), "ctrl+x full screen preview"))
+		d.send(tea.WindowSizeMsg{Width: 120, Height: 35})
+		d.m = d.m.WithChatStop(false)
+		assert.Check(t, !strings.Contains(d.content(), "tab chat"))
+
+		// FocusEnd has only one control to give the keyboard to, and moves nothing.
+		before := d.content()
+		var cmd tea.Cmd
+		d.m, cmd = d.m.FocusEnd(false)
+		assert.Check(t, cmd == nil)
+		assert.Check(t, cmp.Equal(d.content(), before))
+	})
+}
+
+func TestSetKeyboardOffDrawsNoFocusedPane(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newDriver(t, fixed(circleci.Flow{ID: "a", Title: "A"}), preview)
+		d.send(tea.WindowSizeMsg{Width: 120, Height: 35})
+		d.load()
+		on := d.m.Content()
+		d.m, _ = d.m.SetKeyboard(false)
+		off := d.m.Content()
+		assert.Check(t, off != on, "the list pane draws the same without the keyboard")
+		// The list's pane border is now the preview's quiet border colour.
+		borders := func(s string) []string { // the styling before each │ of a body row
+			var out []string
+			for _, m := range regexp.MustCompile(`((?:\x1b\[[0-9;:]*m)*)│`).FindAllStringSubmatch(strings.Split(s, "\n")[2], -1) {
+				out = append(out, m[1])
+			}
+			return out
+		}
+		got, was := borders(off), borders(on)
+		assert.Assert(t, len(got) >= 4 && len(was) >= 4, "borders: %q %q", got, was)
+		assert.Check(t, got[0] != was[0], "the list border did not change")
+		assert.Check(t, cmp.Equal(got[0], got[len(got)-1]), "the list border is not the preview's quiet colour: %q", got)
+		d.m, _ = d.m.SetKeyboard(true)
+		assert.Check(t, cmp.Equal(d.m.Content(), on))
+	})
+}

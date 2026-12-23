@@ -340,12 +340,13 @@ func (k keyMap) ShortHelp() []key.Binding {
 	}
 	hints := []key.Binding{
 		k.SaveComment, k.CancelComment,
-		k.Switch,
 		k.Send, k.Newline,
 	}
 	hints = append(hints, moves...)
+	// The tab hint follows the focused control's own keys: truncation from
+	// the right drops the screen-wide accelerators first.
 	return append(hints,
-		k.Tab, k.SendPlan, k.Resume, k.StopBuild, k.Back, k.Quit, k.Chat, k.Zoom, k.End, k.DeletePlan,
+		k.Tab, k.Switch, k.SendPlan, k.Resume, k.StopBuild, k.Back, k.Quit, k.Chat, k.Zoom, k.End, k.DeletePlan,
 		k.SectionBack, k.Delete, k.Resolve, prev, k.ExtendUp, k.PageUp, k.RequestPageUp, k.Help,
 	)
 }

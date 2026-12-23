@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/focus"
 )
 
 // WithChat lets ctrl+o open the chat newChat makes,
@@ -62,13 +63,26 @@ func (m Model) updateChat(msg tea.KeyPressMsg) (_ Model, _ tea.Cmd, handled bool
 		}
 		return m, cmd, true
 	}
+	fk := focus.NewKeys()
+	back := key.Matches(msg, fk.Prev)
+	if key.Matches(msg, fk.Next, fk.Prev) && m.chatInRing() {
+		if m.chatFocused {
+			next, cmd := m.leaveChatTo(back)
+			return next, cmd, true
+		}
+		if m.screenFocusEdge(back) {
+			next, cmd := m.focusChat()
+			return next, cmd, true
+		}
+	}
 	if !m.chatFocused {
 		return m, nil, false
 	}
 	switch {
 	case key.Matches(msg, k.Unfocus):
 		if !m.layout().rule.Empty() {
-			return m.focusMain(), nil, true
+			next, cmd := m.focusMain()
+			return next, cmd, true
 		}
 		next, cmd := m.hideChat()
 		return next, cmd, true
@@ -91,7 +105,8 @@ func (m Model) quitWithPlansFromChat() (_ Model, _ tea.Cmd, handled bool) {
 	// one that covered the screen.
 	var cmds []tea.Cmd
 	if !next.layout().rule.Empty() {
-		next = next.focusMain()
+		next, cmd = next.focusMain()
+		cmds = append(cmds, cmd)
 	} else {
 		next, cmd = next.hideChat()
 		cmds = append(cmds, cmd)
@@ -132,20 +147,71 @@ func (m Model) hideChat() (Model, tea.Cmd) {
 	return m.resize()
 }
 
-// focusChat gives the keyboard to the shown chat.
+// chatInRing is whether the chat is a stop in the ring: shown beside the
+// screen, not covering it.
+func (m Model) chatInRing() bool { return m.chatShown && !m.layout().rule.Empty() }
+
+// screenFocusEdge is whether tab (shift+tab when back) on the screen showing
+// would leave it, with no modal interaction open.
+func (m Model) screenFocusEdge(back bool) bool {
+	switch {
+	case m.planOpen && m.planScreen != nil:
+		return m.planScreen.FocusEdge(back)
+	case m.flowsOpen && m.flows != nil:
+		return m.flows.FocusEdge(back)
+	}
+	return false
+}
+
+// leaveChatTo gives the keyboard to the screen beside the chat, at its first
+// control, or at its last when back, and the chat stops having it.
+func (m Model) leaveChatTo(back bool) (Model, tea.Cmd) {
+	m, blur := m.focusMain()
+	var cmd tea.Cmd
+	switch {
+	case m.planOpen && m.planScreen != nil:
+		*m.planScreen, cmd = m.planScreen.FocusEnd(back)
+		cmd = workspaceCmd(m.planKey, cmd)
+	case m.flowsOpen && m.flows != nil:
+		*m.flows, cmd = m.flows.FocusEnd(back)
+	}
+	return m, tea.Batch(blur, cmd)
+}
+
+// focusChat gives the keyboard to the shown chat, and takes it from the screen beside it.
 func (m Model) focusChat() (Model, tea.Cmd) {
 	var cmd tea.Cmd
 	*m.chatView, cmd = m.chatView.Focus()
 	m.chatFocused = true
-	return m, cmd
+	m, sync := m.syncChat()
+	return m, tea.Batch(cmd, sync)
 }
 
 // focusMain gives the keyboard to the screen beside the chat, which keeps
-// polling.
-func (m Model) focusMain() Model {
+// polling, at the control that had it.
+func (m Model) focusMain() (Model, tea.Cmd) {
 	*m.chatView = m.chatView.Blur()
 	m.chatFocused = false
-	return m
+	return m.syncChat()
+}
+
+// syncChat tells every screen where the chat stands: whether it is a stop after
+// the screen's last control, and whether it has the keyboard. A screen that is
+// not showing is told too, so it is right when it is shown again.
+func (m Model) syncChat() (Model, tea.Cmd) {
+	ring, away := m.chatInRing(), m.chatFocused
+	var cmds []tea.Cmd
+	for key, ws := range m.planWorkspaces {
+		var cmd tea.Cmd
+		ws.screen, cmd = ws.screen.WithChatStop(ring).SetKeyboard(!away)
+		cmds = append(cmds, workspaceCmd(key, cmd))
+	}
+	if m.flows != nil {
+		var cmd tea.Cmd
+		*m.flows, cmd = m.flows.WithChatStop(ring).SetKeyboard(!away)
+		cmds = append(cmds, cmd)
+	}
+	return m, tea.Batch(cmds...)
 }
 
 // chatPlace is the chat's header place and the context its

@@ -223,6 +223,26 @@ func TestEscGivesTheScreenTheKeyboardAndLeavesTheChat(t *testing.T) {
 	assert.Check(t, !m.chatShown && !m.chatFocused)
 }
 
+// Esc, ctrl+o and a click give the keyboard back to the control that had it.
+func TestEscRestoresThePlanControlThatHadTheKeyboard(t *testing.T) {
+	f := &fakePlans{plan: "# Retry uploads\n\n## 1. Outcome\n\nRetry transient failures.\n\n## 2. Design\n\nBackoff."}
+	m := chatModel(t, f, &fakeChat{})
+	m = openFlow(t, m, "p1", "Retry uploads")
+	m = deliver(t, m, workspaceCmd(m.planKey, m.planScreen.Poll()))
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyTab}) // Plan to Overview
+	m, _ = pressKey(m, ctrlO)
+	assert.Assert(t, m.chatFocused)
+	m = typeInto(m, "draft")
+	m, _ = pressKey(m, esc)
+	assert.Assert(t, !m.chatFocused)
+	before := screen(m)
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	assert.Check(t, screen(m) != before, "down did not move the plan's highlight")
+	m, _ = pressKey(m, ctrlO)
+	assert.Check(t, m.chatFocused)
+	assert.Check(t, cmp.Contains(screen(m), "draft"), "the chat's draft was lost")
+}
+
 func TestChatHeaderNamesThePlace(t *testing.T) {
 	m := chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
 	m = openChat(t, m)
@@ -246,6 +266,25 @@ func TestANarrowTerminalCoversTheScreenWithTheChat(t *testing.T) {
 		assert.Check(t, cmp.Equal(m.View().WindowTitle, "chunk — chat"))
 		m, _ = pressKey(m, esc)
 		assert.Check(t, !m.chatShown && !m.chatFocused)
+	})
+	t.Run("covering a new plan: esc gives Request back", func(t *testing.T) {
+		m := resized(chatModel(t, &fakePlans{newID: "plan-1"}, &fakeChat{}, twoFlows...), 90)
+		m = openPlanScreen(t, m)
+		m = typeInto(m, "Faster CI")
+		m, _ = pressKey(m, enter)
+		m = typeInto(m, "Cache deps")
+		m = openChat(t, m)
+		before := screen(m)
+		for _, k := range []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab, Mod: tea.ModShift}} {
+			m, _ = pressKey(m, k)
+			assert.Check(t, m.chatShown && m.chatFocused, "%s left a covering chat", k.String())
+			assert.Check(t, cmp.Equal(screen(m), before), "%s changed the screen", k.String())
+		}
+		m, _ = pressKey(m, esc)
+		assert.Check(t, !m.chatShown)
+		m = typeInto(m, "!")
+		assert.Check(t, cmp.Contains(screen(m), "Cache deps!"))
+		assert.Check(t, cmp.Contains(screen(m), "Faster CI"))
 	})
 	t.Run("covering, the mouse", func(t *testing.T) {
 		m := openChat(t, resized(chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...), 90))
@@ -359,7 +398,7 @@ func TestOpenChatTakesTheKeyboard(t *testing.T) {
 	m := chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
 	m = openChat(t, m)
 	for _, k := range []tea.KeyPressMsg{
-		{Code: 'q', Text: "q"}, {Code: tea.KeyTab}, {Code: 'p', Mod: tea.ModCtrl}, {Code: 'n', Text: "n"},
+		{Code: 'q', Text: "q"}, {Code: 'p', Mod: tea.ModCtrl}, {Code: 'n', Text: "n"},
 	} {
 		m, _ = pressKey(m, k)
 		assert.Check(t, m.chatShown && m.chatFocused, "%s took the keyboard from the chat", k.String())
@@ -371,6 +410,28 @@ func TestOpenChatTakesTheKeyboard(t *testing.T) {
 	assert.Assert(t, cmd != nil, "ctrl+c did nothing")
 	_, quits := cmd().(tea.QuitMsg)
 	assert.Check(t, quits, "ctrl+c did not quit")
+
+	// Tab leaves a chat that sits beside the screen, for the list, and back.
+	m = openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))
+	m = typeInto(m, "draft")
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	assert.Check(t, m.chatShown && !m.chatFocused, "tab did not leave the chat")
+	assert.Check(t, m.flowsOpen && !m.planOpen, "tab left Flows")
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	assert.Check(t, m.chatFocused, "tab from the list did not reach the chat")
+	assert.Check(t, cmp.Contains(screen(m), "draft"), "the chat's draft was lost")
+	m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	assert.Check(t, !m.chatFocused, "shift+tab did not leave the chat")
+
+	// A chat that covers the screen is the only control: tab does nothing.
+	m = openChat(t, resized(chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...), 90))
+	m = typeInto(m, "draft")
+	for _, k := range []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab, Mod: tea.ModShift}} {
+		m, _ = pressKey(m, k)
+		assert.Check(t, m.chatShown && m.chatFocused, "%s took the keyboard from a covering chat", k.String())
+		assert.Check(t, cmp.Contains(screen(m), "draft"), "%s changed the draft", k.String())
+		assert.Check(t, cmp.Equal(strings.Count(screen(m), "draft"), 1))
+	}
 }
 
 // shownChat is a dashboard whose chat with c was just shown, with its first
@@ -537,7 +598,31 @@ func TestChatKeyHints(t *testing.T) {
 	m = openFlow(t, m, "p1", "A plan")
 	assert.Check(t, cmp.Contains(screen(m), "ctrl+o chat"))
 
+	// Flows names the chat once it is shown beside the list.
+	assert.Check(t, !strings.Contains(screen(m), "tab chat"))
+	f := chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...)
+	assert.Check(t, !strings.Contains(screen(f), "tab chat"), "no chat is shown")
+	f, _ = pressKey(openChat(t, f), esc)
+	assert.Check(t, cmp.Contains(screen(f), "tab chat"))
+	// The ctrl+x hint is the first the footer drops, so it shows only with room to spare.
+	assert.Check(t, cmp.Contains(screen(resized(chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...), 140)), "ctrl+x full screen preview"))
+
+	// A plan screen names the chat only at its last control, while it is beside.
+	p := resized(chatModel(t, &fakePlans{plan: "# A plan\n\n## 1. Outcome\n\nText."}, &fakeChat{}), 120)
+	p = openFlow(t, p, "p1", "A plan")
+	p = deliver(t, p, workspaceCmd(p.planKey, p.planScreen.Poll()))
+	// An existing plan opens on Plan, the last control.
+	assert.Check(t, !strings.Contains(screen(p), "tab chat"), "the chat is not shown")
+	p, _ = pressKey(openChat(t, p), esc)
+	assert.Check(t, cmp.Contains(screen(p), "tab chat"))
+	p, _ = pressKey(p, ctrlO)
+	p, _ = pressKey(p, ctrlO) // hides the chat
+	assert.Check(t, !p.chatShown)
+	assert.Check(t, !strings.Contains(screen(p), "tab chat"))
+	assert.Check(t, cmp.Contains(screen(p), "tab overview"))
+
 	plain := openPlanScreen(t, planModel(t, &fakePlans{}))
+	assert.Check(t, !strings.Contains(screen(plain), "tab chat"), screen(plain))
 	assert.Check(t, !strings.Contains(screen(plain), "ctrl+o"), screen(plain))
 	_, cmd := pressKey(plain, ctrlO)
 	assert.Check(t, cmd == nil)
@@ -601,6 +686,20 @@ func TestAClickGivesItsPaneTheKeyboard(t *testing.T) {
 	assert.Check(t, !m.chatFocused, "a click on the screen left the chat the keyboard")
 	m = click(t, m, edge+5, 5)
 	assert.Check(t, m.chatFocused, "a click in the chat did not give it the keyboard")
+
+	// The screen's focus is where it was: Request, with Create plan after it.
+	p := resized(chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...), 140)
+	p = openPlanScreen(t, p)
+	p = typeInto(p, "Faster CI")
+	p, _ = pressKey(p, enter) // to Request
+	assert.Assert(t, cmp.Contains(screen(p), "tab create"))
+	p = openChat(t, p)
+	edge = p.layout().rule.Min.X
+	p = click(t, p, edge+5, 5)
+	assert.Assert(t, p.chatFocused)
+	p = click(t, p, 5, 31) // in the Request box
+	assert.Check(t, !p.chatFocused)
+	assert.Check(t, cmp.Contains(screen(p), "tab create"), "the click moved the screen's focus:\n%s", screen(p))
 }
 
 func TestTheLayoutPlacesEachRegion(t *testing.T) {
@@ -1225,6 +1324,16 @@ func TestCtrlXZoomsTheChatAndKeepsTheDraft(t *testing.T) {
 	m = typeInto(m, "zzz")
 	assert.Check(t, !strings.Contains(screen(m), "zzz"))
 
+	// Tab does nothing in a full-screen chat, and esc leaves full screen.
+	for _, k := range []tea.KeyPressMsg{{Code: tea.KeyTab}, {Code: tea.KeyTab, Mod: tea.ModShift}} {
+		m, _ = pressKey(m, k)
+		assert.Check(t, m.zoomed() && m.chatFocused, "%s left the full-screen chat", k.String())
+	}
+	m, _ = pressKey(m, esc)
+	assert.Check(t, !m.zoomed() && m.chatFocused)
+	assert.Check(t, cmp.Contains(screen(m), "hello"))
+	m, _ = pressKey(m, ctrlX)
+	assert.Assert(t, m.zoomed())
 	m, _ = pressKey(m, ctrlX)
 	assert.Check(t, !m.zoomed() && m.chatFocused)
 	assert.Check(t, cmp.Contains(screen(m), "hello"))
@@ -1246,6 +1355,8 @@ func TestFullScreenIgnoresCtrlPAndCtrlO(t *testing.T) {
 		m, _ = pressKey(m, ctrlO)
 		assert.Check(t, m.zoomed() && !m.chatShown)
 		assert.Check(t, cmp.Equal(screen(m), before))
+		m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyTab})
+		assert.Check(t, m.screenZoomed() && !m.chatShown && !m.chatFocused, "tab left full screen")
 	})
 	t.Run("chat", func(t *testing.T) {
 		m := openChat(t, chatModel(t, &fakePlans{}, &fakeChat{}, twoFlows...))

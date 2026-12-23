@@ -391,7 +391,8 @@ If the screen says `No live worker can claim this plan`, start `factory daemon`,
 then press `R`.
 
 `ctrl+o` opens a chat on the right of any screen, which you can ask about your
-plans and flows. `esc` goes back to the screen beside it, and `ctrl+o` goes
+plans and flows. `tab` from the screen's last control goes to the chat, and `tab` in the chat goes back to the screen's first control (`shift+tab`, its last).
+`esc` goes back to the control you were on, and `ctrl+o` goes
 back to the chat, or hides it from there. Ask it to, and it gets a stuck flow
 going with factory's own commands:
 it repairs a plan, frees a dead session's claim, changes blockers or resolves

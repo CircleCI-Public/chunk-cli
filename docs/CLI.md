@@ -265,9 +265,9 @@ chunk
 - **Keys in `chunk ui` and `chunk factory plan` follow one set of rules**, so
   a key means the same thing on both screens. `↑↓` and `j k` move,
   `g`/`G` and `home`/`end` go to the first and last, `pgup`/`pgdn` page and
-  `ctrl+u`/`ctrl+d` page by half, on every list and pane. `?` shows every key the screen answers to; `?` or `esc` closes it. `enter` goes in or confirms and `esc` goes
+  `ctrl+u`/`ctrl+d` page by half, on every list and pane. `?` shows every key the screen answers to; `?` or `esc` closes it. `tab` moves the keyboard to the next control on a screen and `shift+tab` to the previous one, wrapping at both ends, in the order the screen is drawn: on Flows the list; on a plan its Overview, then its plan (a new plan's form first: Title, Factory, Request, Create plan); and last the chat, while one is shown beside the screen. A control that is hidden or has nothing to do is skipped; a screen with one control does nothing on `tab`, and neither does a chat that covers the screen. The key list, full screen, a question and an open comment keep the keyboard, and `tab` does not leave them. Footer hints name where `tab` goes next. `enter` goes in or confirms and `esc` goes
   back one level, cancelling a comment, selection or prompt first when there is one; `esc` never quits, so where there is nowhere to go back to it does nothing. `q`, wherever no text is being typed, closes the screen: a plan opened from the list goes back to it, and the list, or a screen run on its own, quits. `ctrl+c` always quits, from any screen; where that would drop unsent comments or a request it asks for a second press first, naming each plan that holds them and what it holds. `ctrl+o` shows a chat beside any
-  screen, and hides it. `ctrl+x` shows the pane with the keyboard full
+  screen, or gives it the keyboard, and hides it from there. `ctrl+x` shows the pane with the keyboard full
   screen, without the other panes, borders or footer, and gives the mouse back
   to the terminal so its own selection copies the text; `ctrl+x` or `esc`
   brings the screen back. In full screen only the scroll keys (`↑↓ j k`,
@@ -659,10 +659,10 @@ chunk
   `task_request`, `plan_block` and `plan_resolve`. It runs nothing else that
   changes anything: it does not plan, claim, edit plan text or add comments;
   for those it says what to comment or which key to press. `esc` gives the
-  keyboard back to the screen beside the chat, which keeps showing and reading
-  the conversation, and `ctrl+o` gives it back to the chat; `ctrl+o` in the
-  chat hides it, and the screen gets its width back. Below 100 columns the
-  chat covers the screen instead, and `esc` hides it. Clicking either side
+  keyboard back to the control on the screen that had it, and the screen, which
+  keeps showing, reads the conversation; `ctrl+o` gives it back to the chat;
+  `ctrl+o` in the chat hides it, and the screen gets its width back. Below 100
+  columns the chat covers the screen instead, and `esc` hides it. Clicking either side
   gives it the keyboard, and the wheel scrolls the side under the pointer. Dragging the mouse over any text in the chat
   (the header, the conversation, the status line and the input) selects it and
   puts it on the clipboard when the button is let go, as on a plan's screen,

@@ -98,10 +98,14 @@ type Model struct {
 	note   string
 	// chatKey is whether the host offers ctrl+o, for the help bar.
 	chatKey bool
-	width   int
-	height  int
-	dark    bool
-	styles  theme.Styles
+	// chatStop is whether the host's chat follows the list, for the tab hint.
+	chatStop bool
+	// away is whether the keyboard is elsewhere (the chat has it).
+	away   bool
+	width  int
+	height int
+	dark   bool
+	styles theme.Styles
 
 	// zoomed is whether the selected flow's preview is shown alone, at the
 	// full width. zoomView scrolls it.
@@ -903,4 +907,26 @@ func clean(s string) string {
 		}
 		return r
 	}, ansi.Strip(s))
+}
+
+// FocusEdge is whether tab (shift+tab when back) would leave the list: always,
+// it being the only control, with no modal interaction open.
+func (m Model) FocusEdge(_ bool) bool {
+	return !m.showKeys && !m.zoomed && m.ask == ""
+}
+
+// FocusEnd puts the keyboard on the list's only control, and so moves nothing.
+func (m Model) FocusEnd(_ bool) (Model, tea.Cmd) { return m, nil }
+
+// WithChatStop is whether the host's chat follows the list, for the footer's
+// tab hint.
+func (m Model) WithChatStop(on bool) Model {
+	m.chatStop = on
+	return m
+}
+
+// SetKeyboard is whether the list has the keyboard: off, it draws no focused pane.
+func (m Model) SetKeyboard(on bool) (Model, tea.Cmd) {
+	m.away = !on
+	return m, nil
 }

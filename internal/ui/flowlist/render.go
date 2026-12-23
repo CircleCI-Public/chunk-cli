@@ -46,12 +46,12 @@ func (m Model) Content() string {
 		h := theme.Help(m.styles, m.width-2)
 		h.ShowAll = true
 		lines := strings.Split(h.View(m.keys()), "\n")
-		body := m.styles.Pane(true, list.Dx(), list.Dy(), m.styles.Emphasis.Render("keys"),
+		body := m.styles.Pane(!m.away, list.Dx(), list.Dy(), m.styles.Emphasis.Render("keys"),
 			strings.Join(fit(lines, textW, textH), "\n"))
 		rows := append(strings.Split(body, "\n"), footer...)
 		return strings.Join(fit(rows, m.width, m.height), "\n")
 	}
-	left := m.styles.Pane(true, list.Dx(), list.Dy(), m.styles.Emphasis.Render("flows"),
+	left := m.styles.Pane(!m.away, list.Dx(), list.Dy(), m.styles.Emphasis.Render("flows"),
 		strings.Join(fit(m.listLines(textW, textH), textW, textH), "\n"))
 	body := left
 	if !preview.Empty() {

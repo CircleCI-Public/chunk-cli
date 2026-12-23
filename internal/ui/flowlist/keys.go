@@ -13,8 +13,10 @@ type keyMap struct {
 	Open, Resume, New, Quit                                   key.Binding
 	// Chat is the host's; it is here for its hint.
 	Chat, Delete key.Binding
-	Zoom         key.Binding
-	ForceQuit    key.Binding
+	// Tab is only a hint: the host acts on it.
+	Tab       key.Binding
+	Zoom      key.Binding
+	ForceQuit key.Binding
 	// Help shows every key the screen answers to, and closes that list.
 	Help key.Binding
 	// showKeys is whether the key list is shown in place of the panes.
@@ -36,6 +38,7 @@ func (m Model) keys() keyMap {
 		New:      key.NewBinding(key.WithKeys("n"), key.WithHelp("n", "new plan")),
 		Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 
+		Tab:    key.NewBinding(key.WithKeys("tab", "shift+tab"), key.WithHelp("tab", "chat")),
 		Chat:   key.NewBinding(key.WithKeys("ctrl+o"), key.WithHelp("ctrl+o", "chat")),
 		Delete: key.NewBinding(key.WithKeys("X"), key.WithHelp("X", "delete plan")),
 
@@ -51,6 +54,8 @@ func (m Model) keys() keyMap {
 	_, selected := m.selected()
 	k.Zoom.SetEnabled(selected && m.ask == "")
 	k.Chat.SetEnabled(m.chatKey)
+	k.Tab.SetEnabled(m.chatStop && m.ask == "" && !m.showKeys)
+	k.Zoom.SetHelp("ctrl+x", "full screen preview")
 	k.Delete.SetEnabled(m.deletable() && m.ask == "")
 	listed := len(m.flows) > 0
 	for _, b := range []*key.Binding{&k.Up, &k.Down, &k.Top, &k.Bottom, &k.PageUp, &k.PageDown, &k.HalfUp, &k.HalfDown} {
@@ -61,19 +66,20 @@ func (m Model) keys() keyMap {
 	return k
 }
 
-// ShortHelp is the footer's hints, most useful first.
+// ShortHelp is the footer's hints, most useful first. Hints the footer can
+// drop first come last.
 func (k keyMap) ShortHelp() []key.Binding {
 	if k.showKeys {
 		return []key.Binding{k.Help, k.Quit}
 	}
-	return []key.Binding{k.New, k.Up, k.Open, k.Resume, k.Chat, k.Zoom, k.Delete, k.Quit, k.Help}
+	return []key.Binding{k.New, k.Up, k.Open, k.Resume, k.Tab, k.Chat, k.Delete, k.Quit, k.Help, k.Zoom}
 }
 
 // FullHelp is every key, grouped, for the key list.
 func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.Top, k.PageUp, k.HalfUp},
-		{k.Open, k.New, k.Resume, k.Delete, k.Chat, k.Zoom},
+		{k.Open, k.New, k.Resume, k.Delete, k.Tab, k.Chat, k.Zoom},
 		{k.Quit, k.Help},
 	}
 }

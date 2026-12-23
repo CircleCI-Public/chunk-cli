@@ -48,14 +48,16 @@ func (m Model) updateMouse(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch {
 		case p.In(col):
 			m.drag = dragMain
+			var focus tea.Cmd
 			if m.chatShown {
-				m = m.focusMain()
+				m, focus = m.focusMain()
 			}
 			m.frame.Clear()
 			if msg.Button == tea.MouseLeft && !m.planOpen {
-				return m.pressFrame(p, r), nil
+				return m.pressFrame(p, r), focus
 			}
-			return m.forwardScreen(msg, r)
+			next, cmd := m.forwardScreen(msg, r)
+			return next, tea.Batch(focus, cmd)
 		case p.In(r.chat):
 			m.drag = dragChat
 			focused, focus := m.focusChat()
