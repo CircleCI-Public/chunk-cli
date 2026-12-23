@@ -96,7 +96,7 @@ func run(t *testing.T, cmd tea.Cmd) []tea.Msg {
 		}
 		wg.Wait()
 		return slices.Concat(outs...)
-	case approvedMsg, claimedMsg, releasedMsg, designApprovedMsg, startedMsg, refreshedMsg, familiedMsg, commentSavedMsg, queueSavedMsg, createdMsg, editSavedMsg, factoriesMsg, prMsg, mergeDoneMsg:
+	case approvedMsg, claimedMsg, releasedMsg, designApprovedMsg, startedMsg, refreshedMsg, familiedMsg, commentSavedMsg, queueSavedMsg, createdMsg, editSavedMsg, factoriesMsg, prMsg, mergeDoneMsg, diffMsg:
 		return []tea.Msg{msg}
 	}
 	return nil
@@ -5374,6 +5374,15 @@ func TestOverviewKeys(t *testing.T) {
 		m = typeText(t, m, "x")
 		assert.Check(t, cmp.Equal(m.input.Value(), "fxp"), "← and → in the request move the cursor")
 		assert.Check(t, cmp.Equal(m.focus, paneOverview))
+	})
+
+	t.Run("pull request row", func(t *testing.T) {
+		t.Parallel()
+		m, _, _ := mergeModel(t)
+		m = selectRow(t, m, rowPR)
+		k := m.keys()
+		assert.Check(t, k.Open.Enabled())
+		assert.Check(t, cmp.Equal(k.Open.Help().Desc, "view diff"))
 	})
 
 	// A queued comment on the plan, for the Overview's keys to leave alone.

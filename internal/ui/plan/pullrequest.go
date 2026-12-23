@@ -195,6 +195,7 @@ func (m Model) applyMerge(msg mergeDoneMsg) (Model, tea.Cmd) {
 	switch {
 	case msg.merged:
 		m.merged, m.mergeMsg = true, mergedText
+		m.diff = nil
 	default:
 		m.mergeMsg = ""
 		if msg.err != nil {
@@ -205,6 +206,9 @@ func (m Model) applyMerge(msg mergeDoneMsg) (Model, tea.Cmd) {
 			read := fetch().(prMsg)
 			read.afterMerge = true
 			return read
+		}
+		if m.diff != nil {
+			cmd = tea.Batch(cmd, m.diffAfterMerge(msg))
 		}
 	}
 	m.renderLeft()

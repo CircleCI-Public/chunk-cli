@@ -370,7 +370,7 @@ chunk
   saw happen in it (your request and chunk's own failures; a stage's log
   lists them newest first, as the timeline does), and, for the
   stage the flow is in, what factory says of its progress (each unit ✓ done,
-  ▸ being built, ○ to do), the pull request and its deviations, and the
+  ▸ being built, ○ to do), the pull request (its number, merge status and deviations); select it and press `enter` for its diff, and the
   comments waiting to be sent; and Related, the plan's parent and the plans
   blocking it. `↑`/`↓` move over its rows, and `enter` expands the Outcome
   or a stage, or, from `chunk ui`, opens a related plan. The right pane is
@@ -397,6 +397,18 @@ chunk
   | `ready to merge (METHOD) · some checks failing` | As above; non-required checks fail. |
   | `set GITHUB_TOKEN to merge from here` | There is no GitHub token, so the screen cannot read the PR. |
   | `cannot read the PR` | The PR's URL is not one the screen can read. |
+
+  Selecting the Pull request row and pressing `enter` opens the PR's diff from
+  GitHub full screen in the plan screen. Added lines are green, removed lines
+  red, and file headers and `@@` hunk lines dim; there is no syntax
+  highlighting. The header names the PR, its base and head branches and the
+  head's short sha. `↑`/`↓` or `j`/`k` scroll a line, `pgup`/`pgdn` a page,
+  `ctrl+u`/`ctrl+d` half a page, and `g`/`G` go to the first and last line;
+  `esc` or `q` closes the view. `ctrl+s` merges the PR when it is ready, as
+  described for `ctrl+s` below; if the PR's head has moved since the diff was
+  loaded, the view loads the new diff. A diff GitHub will not send
+  because it is too large, and any other error reading it, shows the PR's URL
+  to open instead.
 
   While a worker holds the plan, the Overview shows what the worker is doing:
   its hostname and whether it is live (`<hostname> · not live` when it is

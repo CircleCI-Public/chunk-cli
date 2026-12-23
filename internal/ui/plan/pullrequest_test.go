@@ -27,6 +27,7 @@ type fakePullRequests struct {
 	diffs       int           // Diff calls
 	merges      []PullRequest // the pr argument of each Merge call
 	block       chan struct{} // when set, Merge waits for it to close
+	diffBlock   chan struct{} // when set, Diff waits for it to close
 }
 
 var _ PullRequests = (*fakePullRequests)(nil)
@@ -48,7 +49,19 @@ func (f *fakePullRequests) Diff(context.Context, string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.diffs++
-	return f.diff, f.diffErr
+	block, text, err := f.diffBlock, f.diff, f.diffErr
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	f.mu.Lock()
+	return text, err
+}
+
+func (f *fakePullRequests) diffCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.diffs
 }
 
 func (f *fakePullRequests) Merge(_ context.Context, _ string, pr PullRequest) error {

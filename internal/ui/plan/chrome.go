@@ -33,6 +33,7 @@ func (m Model) amber() color.Color  { return m.hue("3", "3") }
 func (m Model) purple() color.Color { return m.hue("5", "5") }
 func (m Model) green() color.Color  { return m.hue("2", "2") }
 func (m Model) dim() color.Color    { return m.hue("8", "8") }
+func (m Model) red() color.Color    { return m.hue("1", "1") }
 func (m Model) faint() color.Color  { return m.hue("8", "8") }
 
 func (m Model) style(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }

@@ -359,7 +359,7 @@ The Overview is on the left and the plan is on the right, under a one-row strip 
 where the flow is and what comes next. The Overview has the plan's outcome, a timeline of its
 stages (Created, Planning, Building, Integrating, Done) that holds what you asked and
 what the worker reports, the plan's progress and pull request, and related plans; `↑`/`↓` move
-over it and `enter` expands a stage. `tab` moves between the Overview and the plan
+over it and `enter` expands a stage; select the pull request and press `enter` for its diff. `tab` moves between the Overview and the plan
 (`shift+tab` goes back), where `c` writes a comment right under the highlighted part, saved to factory
 for chunk to address when you press `s`; `shift+↑/↓` selects several
 parts to comment on together. There is no chat with the worker: comments
