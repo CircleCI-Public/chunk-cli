@@ -111,12 +111,69 @@ func TestClickingApproveAsksThenYesApprovesThePlan(t *testing.T) {
 	n := drive(t, m, click(3, 5+stripRows))
 	assert.Assert(t, !n.confirming && store.Approved == 0, "a click elsewhere did not decline")
 	text := ansi.Strip(m.status)
-	at := strings.Index(text, confirmYes)
-	assert.Assert(t, at >= 0, "the question has no yes button: %q", text)
-	x := 2 + ansi.StringWidth(text[:at])
-	m = drive(t, m, click(x+1, bar))
+	left, width := confirmYesAt(text, true)
+	assert.Assert(t, left >= 0, "the question has no yes: %q", text)
+	assert.Check(t, cmp.Equal(width, 3))
+	m = drive(t, m, click(2+left+1, bar))
 	assert.Check(t, cmp.Equal(store.Approved, 1))
 	assert.Check(t, m.Approved)
+}
+
+// An approval that warns of unsent comments defaults to no, so its y is bare
+// and found at the end of the status, not at the "Y" of "Your".
+func TestClickingYesOnTheUnsentCommentsQuestion(t *testing.T) {
+	t.Parallel()
+	ask := func(t *testing.T) (Model, *fakeStore) {
+		t.Helper()
+		m, store := planned(t, 140, 40, "# Plan\n\n## 5. Units\n\n### Unit 1: Add the flag\n")
+		store.UnitsV = []Unit{{Name: "Unit 1: Add the flag"}}
+		m = refreshed(t, m)
+		m = pressAll(t, m, "tab", "c")
+		m = typeText(t, m, "too vague")
+		m = drive(t, m, press("enter"))
+		m = drive(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		assert.Assert(t, m.confirming)
+		assert.Assert(t, strings.HasSuffix(ansi.Strip(m.status), "y/[n]"), "status %q", ansi.Strip(m.status))
+		return m, store
+	}
+
+	t.Run("a click on the hint's y approves", func(t *testing.T) {
+		t.Parallel()
+		m, store := ask(t)
+		text := ansi.Strip(m.status)
+		left, width := confirmYesAt(text, false)
+		assert.Assert(t, left >= 0)
+		assert.Check(t, cmp.Equal(width, 1))
+		m = drive(t, m, click(2+left, m.height-footerRows+1))
+		assert.Check(t, cmp.Equal(store.Approved, 1))
+	})
+
+	t.Run("a click on the Y of Your does not", func(t *testing.T) {
+		t.Parallel()
+		m, store := ask(t)
+		m = drive(t, m, click(2, m.height-footerRows+1))
+		assert.Check(t, !m.confirming)
+		assert.Check(t, cmp.Equal(store.Approved, 0))
+	})
+}
+
+func TestAClickThatMissesClearsPendingStart(t *testing.T) {
+	t.Parallel()
+	store := newFakeStore()
+	store.Existing = true
+	store.TextV = "# Plan\n\n## 5. Units\n\n### Unit 1: Add the flag\n"
+	store.StateV = "init"
+	store.setWaitingOn("human")
+	store.setEvents("prioritize", "end")
+	store.setRequired("prioritize")
+	m := New(context.Background(), store, "")
+	m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+	m = refreshed(t, m)
+	m = drive(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	assert.Assert(t, m.pendingStart)
+	m = drive(t, m, click(3, 5+stripRows))
+	assert.Check(t, !m.confirming)
+	assert.Check(t, !m.pendingStart)
 }
 
 func TestClickingSaveCommentsSavesThem(t *testing.T) {

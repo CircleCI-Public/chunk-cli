@@ -376,7 +376,7 @@ being built or to do, and the pull request.
 The Overview then shows the worker at work: its hostname, its headless items
 and any error it reports. If a Claude Code session holds the plan's claim, the
 Overview names it and offers neither `R` nor `S`. A build that looks stuck can
-be stopped with `S` (after a `y`), which releases the worker's claim; the plan
+be stopped with `S` (after a `y` or enter), which releases the worker's claim; the plan
 stays where it is, and `R` claims it again. `x` ends a plan, and stops its
 build with it.
 `esc` goes back to your plans with the plan kept. Quitting with a request or

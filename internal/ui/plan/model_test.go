@@ -723,6 +723,28 @@ func TestApprovingApprovesThePlanInFactory(t *testing.T) {
 	if store.Approved != 1 || !m.Approved {
 		t.Fatalf("approved %d times, screen approved %v", store.Approved, m.Approved)
 	}
+
+	t.Run("a declined approve leaves no default yes", func(t *testing.T) {
+		t.Parallel()
+		store := newFakeStore()
+		store.TextV = "# Plan\n\n## 5. Units\n\n### Unit 1: Add the flag\n"
+		store.UnitsV = []Unit{{Name: "Unit 1: Add the flag"}}
+		store.StateV = "refine-units"
+		store.setEvents("address-comments", "approve-for-building", "end")
+		store.setRequired("approve-for-building")
+		m := New(context.Background(), store, "do it")
+		m = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
+		m = startPlan(t, m, "Plan")
+		m = drive(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		m = pressAll(t, m, "n", "X", "enter")
+		store.mu.Lock()
+		deleted := store.PlanDeleted
+		store.mu.Unlock()
+		assert.Check(t, !deleted)
+		assert.Check(t, !m.pendingDeletePlan)
+		assert.Check(t, !m.confirming)
+		assert.Check(t, cmp.Equal(store.Approved, 0))
+	})
 }
 
 // A plan still with the agent, its review among what it waits on, is not
@@ -939,7 +961,8 @@ func TestCtrlSApprovesTheDesignWhenFactoryRequiresIt(t *testing.T) {
 	if !m.confirming || !strings.Contains(ansi.Strip(m.Content()), "Approve the design") {
 		t.Fatalf("ctrl+s did not ask to approve the design:\n%s", ansi.Strip(m.Content()))
 	}
-	m = drive(t, m, tea.KeyPressMsg{Code: 'y', Text: "y"})
+	assert.Check(t, cmp.Contains(ansi.Strip(m.status), "[y]/n"))
+	m = drive(t, m, press("enter"))
 	if store.Approved > 0 {
 		t.Fatal("approving the design started the plan's build")
 	}
@@ -2521,9 +2544,15 @@ func TestApprovingWithQueuedCommentsSaysWhatHappensToThem(t *testing.T) {
 			status := ansi.Strip(m.status)
 			if !tc.back {
 				assert.Check(t, cmp.Contains(status, "Your 1 unsent comment will be lost when this screen closes. Approve this plan and build it?"))
+				assert.Check(t, cmp.Contains(status, "y/[n]"))
+				m = drive(t, m, press("enter"))
+				assert.Check(t, !m.confirming)
+				assert.Check(t, cmp.Equal(store.Approved, 0))
+				assert.Check(t, cmp.Len(queuedComments(m.comments), 1))
 				return
 			}
 			assert.Check(t, cmp.Contains(status, "Approve this plan and build it?"))
+			assert.Check(t, cmp.Contains(status, "[y]/n"))
 			assert.Check(t, !strings.Contains(status, "lost"), "status %q", status)
 		})
 	}
@@ -2735,18 +2764,19 @@ func TestOverviewCursorStaysWithoutRows(t *testing.T) {
 	assert.Check(t, cmp.Equal(m.overviewCursor, max(len(m.overviewRows())-1, 0)))
 }
 
-func TestEnterDoesNotConfirmSendingThePlan(t *testing.T) {
+func TestEnterApprovesThePlanByDefault(t *testing.T) {
 	t.Parallel()
 	store := newFakeStore()
 	store.TextV = "# Plan\n\n## 1. Outcome\n\nThe flag exists."
+	store.setEvents("address-comments", "approve-for-building", "end")
+	store.setRequired("approve-for-building")
 	m := New(context.Background(), store, "do it")
 	m = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
 	m = startPlan(t, m, "Plan")
 	m = drive(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+	assert.Check(t, cmp.Contains(ansi.Strip(m.status), "Approve this plan and build it? [y]/n"))
 	m = drive(t, m, press("enter"))
-	if store.Approved > 0 || m.confirming {
-		t.Fatalf("enter answered the question: approved %d, still asking %v", store.Approved, m.confirming)
-	}
+	assert.Check(t, cmp.Equal(store.Approved, 1))
 }
 
 func TestTwoCommentsOnIdenticalBlocksStayOnSeparateBlocks(t *testing.T) {
@@ -4287,6 +4317,12 @@ func TestDeleteSavedCommentAsksFirst(t *testing.T) {
 	if view := ansi.Strip(m.Content()); !strings.Contains(view, "Delete this comment in factory?") {
 		t.Errorf("no confirmation shown:\n%s", view)
 	}
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "y/[n]"))
+	m = drive(t, m, press("enter"))
+	assert.Check(t, cmp.Len(store.Deleted, 0))
+	assert.Check(t, !m.confirming)
+	assert.Check(t, cmp.Equal(m.pendingDelete, ""))
+	m = drive(t, m, press("d"))
 	m = drive(t, m, press("y"))
 	if len(store.Deleted) != 1 || store.Deleted[0] != c.ID {
 		t.Fatalf("deleted: %+v", store.Deleted)
@@ -5576,6 +5612,18 @@ func TestCtrlSStartsAnUnprioritizedPlan(t *testing.T) {
 		assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "Starting work…"))
 	})
 
+	t.Run("enter starts work", func(t *testing.T) {
+		t.Parallel()
+		m, store := unprioritized(t, "prioritize", "end")
+		m = drive(t, m, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
+		assert.Assert(t, m.confirming)
+		assert.Check(t, cmp.Contains(ansi.Strip(m.actionBar()), "Start work on the plan?"))
+		m = drive(t, m, press("enter"))
+		assert.Check(t, cmp.DeepEqual(started(store), []string{"init"}))
+		assert.Check(t, !m.startingWork)
+		assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "Starting work…"))
+	})
+
 	t.Run("n sends nothing", func(t *testing.T) {
 		t.Parallel()
 		m, store := unprioritized(t, "prioritize", "end")
@@ -5880,6 +5928,17 @@ func TestDeleteThePlan(t *testing.T) {
 				m = pressAll(t, m, "X")
 				assert.Check(t, cmp.Contains(ansi.Strip(m.status), "Delete this plan, its comments and its flow?"))
 				m = pressAll(t, m, "n")
+				assert.Check(t, !m.pendingDeletePlan)
+				assert.Check(t, !deleted(store))
+			},
+		},
+		{
+			name:  "enter keeps the plan",
+			state: "ended",
+			check: func(t *testing.T, m Model, store *fakeStore) {
+				m = pressAll(t, m, "X")
+				assert.Check(t, cmp.Contains(ansi.Strip(m.status), "y/[n]"))
+				m = pressAll(t, m, "enter")
 				assert.Check(t, !m.pendingDeletePlan)
 				assert.Check(t, !deleted(store))
 			},
@@ -6330,15 +6389,31 @@ func TestSReleasesThePlansClaim(t *testing.T) {
 		assert.Check(t, offersStop(m))
 	})
 
+	t.Run("enter stops it", func(t *testing.T) {
+		t.Parallel()
+		m, _ := stopScreen(t)
+		m = pressAll(t, m, "S")
+		m, _ = m.Update(press("enter"))
+		assert.Check(t, m.releasing)
+	})
+
+	t.Run("esc keeps it", func(t *testing.T) {
+		t.Parallel()
+		m, store := stopScreen(t)
+		m = pressAll(t, m, "S", "esc")
+		assert.Check(t, !m.confirming)
+		assert.Check(t, !m.pendingStop)
+		assert.Check(t, cmp.Equal(store.Released, 0))
+	})
+
 	t.Run("a click on no keeps it", func(t *testing.T) {
 		t.Parallel()
 		m, store := stopScreen(t)
 		m = drive(t, m, press("S"))
 		text := ansi.Strip(m.status)
-		at := strings.Index(text, confirmNo)
-		assert.Assert(t, at >= 0, "the question has no no button: %q", text)
-		x := 2 + ansi.StringWidth(text[:at])
-		m = drive(t, m, click(x+1, m.height-footerRows+1))
+		assert.Assert(t, strings.HasSuffix(text, "[y]/n"), "the question ends %q", text)
+		x := 2 + ansi.StringWidth(text) - 1
+		m = drive(t, m, click(x, m.height-footerRows+1))
 		assert.Check(t, !m.confirming)
 		assert.Check(t, !m.pendingStop)
 		assert.Check(t, cmp.Equal(store.Released, 0))

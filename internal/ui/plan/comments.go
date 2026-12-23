@@ -482,8 +482,8 @@ func (m *Model) deleteAtCursor() {
 		m.renderLeft()
 		return
 	}
-	m.confirming, m.pendingDelete = true, m.comments[i].id
-	m.status = ui.TitleStyle.Render("Delete this comment in factory? ") + confirmButtons
+	m.confirming, m.confirmDefault, m.pendingDelete = true, false, m.comments[i].id
+	m.status = ui.TitleStyle.Render("Delete this comment in factory? ") + ui.ConfirmHint(m.confirmDefault)
 }
 
 // nextComment is the stop n moves to: the nearest commented block below the

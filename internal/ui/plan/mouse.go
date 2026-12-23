@@ -7,19 +7,12 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 )
 
 // doubleClick is how soon a second click on a block opens its comment.
 const doubleClick = 400 * time.Millisecond
-
-// confirmButtons are the answers to a question the status bar asks. They are
-// drawn as text and found again by their position in it, so a click on one is
-// a press of its key.
-const (
-	confirmYes     = "[y] yes"
-	confirmNo      = "[n] no"
-	confirmButtons = confirmYes + "  " + confirmNo
-)
 
 // lastClick is the block the previous click landed on, and when.
 type lastClick struct {
@@ -240,21 +233,27 @@ func (m Model) clickBar(mouse tea.Mouse) (Model, tea.Cmd) {
 	return m.askToApprove(), nil
 }
 
-// clickConfirm answers the question in the status bar: a click on its yes
-// confirms, and a click anywhere else says no, as any key but y does.
+// confirmYesAt is where the question's yes is drawn in text, the status
+// without its styling: the y of the hint the question ends with, with its
+// brackets when it is the default.
+func confirmYesAt(text string, defaultYes bool) (left, width int) {
+	hint := ui.ConfirmHint(defaultYes)
+	start := len(text) - len(hint)
+	if start < 0 || !strings.HasSuffix(text, hint) {
+		return -1, 0
+	}
+	yes := strings.SplitN(hint, "/", 2)[0] // the yes half of the hint
+	return ansi.StringWidth(text[:start]), ansi.StringWidth(yes)
+}
+
+// clickConfirm answers the question in the status bar: a click on the
+// yes of its hint says yes, and a click anywhere else says no.
 func (m Model) clickConfirm(mouse tea.Mouse) (Model, tea.Cmd) {
-	m.confirming = false
-	text := ansi.Strip(m.status)
-	m.status = ""
-	i := strings.Index(text, confirmYes)
-	if mouse.Y != m.height-footerRows+1 || i < 0 {
-		m.pendingDelete, m.pendingDesign, m.pendingDeletePlan, m.pendingStop = "", false, false, false
+	left, width := confirmYesAt(ansi.Strip(m.status), m.confirmDefault)
+	if mouse.Y != m.height-footerRows+1 || left < 0 || mouse.X < 2+left || mouse.X >= 2+left+width {
+		m.declineConfirm()
 		return m, nil
 	}
-	left := 2 + ansi.StringWidth(text[:i])
-	if mouse.X < left || mouse.X >= left+ansi.StringWidth(confirmYes) {
-		m.pendingDelete, m.pendingDesign, m.pendingDeletePlan, m.pendingStop = "", false, false, false
-		return m, nil
-	}
+	m.confirming, m.status = false, ""
 	return m.answerYes()
 }
