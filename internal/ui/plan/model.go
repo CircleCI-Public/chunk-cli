@@ -264,6 +264,16 @@ type Model struct {
 	ctx   context.Context
 	store Store
 
+	// prs reads the flow's pull request, nil without GitHub; pr is the last
+	// read, prLoaded whether one succeeded, prErr why the last failed, prPolls
+	// the store polls since the last read and prSeenURL the PR URL last read.
+	prs       PullRequests
+	pr        PullRequest
+	prLoaded  bool
+	prErr     error
+	prPolls   int
+	prSeenURL string
+
 	plan  string
 	state string
 	// events are the events factory applies to the plan's flow now, as the
@@ -744,10 +754,18 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 		return m, nil
 
 	case pollMsg:
-		return m, tea.Batch(m.Poll(), m.pollCmd())
+		next, cmd := m.prOnPoll()
+		return next, tea.Batch(next.Poll(), next.pollCmd(), cmd)
 
 	case refreshedMsg:
-		return m.applyRefresh(msg), nil
+		m = m.applyRefresh(msg)
+		if msg.err != nil {
+			return m, nil
+		}
+		return m.prOnRefresh()
+
+	case prMsg:
+		return m.applyPR(msg), nil
 
 	case claimedMsg:
 		return m.applyClaimed(msg)
