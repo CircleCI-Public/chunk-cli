@@ -3,9 +3,13 @@ package plan
 import (
 	"context"
 	"errors"
+	"net"
+	"slices"
 	"sync"
 	"testing"
+	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/assert/cmp"
@@ -22,6 +26,7 @@ type fakePullRequests struct {
 	fetches     int           // PullRequest calls
 	diffs       int           // Diff calls
 	merges      []PullRequest // the pr argument of each Merge call
+	block       chan struct{} // when set, Merge waits for it to close
 }
 
 var _ PullRequests = (*fakePullRequests)(nil)
@@ -48,9 +53,25 @@ func (f *fakePullRequests) Diff(context.Context, string) (string, error) {
 
 func (f *fakePullRequests) Merge(_ context.Context, _ string, pr PullRequest) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.merges = append(f.merges, pr)
-	return f.mergeErr
+	block, err := f.block, f.mergeErr
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	return err
+}
+
+func (f *fakePullRequests) setMergeErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mergeErr = err
+}
+
+func (f *fakePullRequests) mergeCalls() []PullRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.merges)
 }
 
 func (f *fakePullRequests) setPR(pr PullRequest) {
@@ -322,4 +343,271 @@ func TestPullRequestMergedStopsFetching(t *testing.T) {
 	assert.Check(t, cmp.Equal(prs.fetchCount(), 1))
 	polls(t, m, 12)
 	assert.Check(t, cmp.Equal(prs.fetchCount(), 1))
+}
+
+func atMergeFlow() Flow {
+	return Flow{PR: prURL, Next: []Step{{Actor: ActorHuman, Action: "merge-pr", Required: true}}}
+}
+
+func withPR(f Flow, pr string) Flow { f.PR = pr; return f }
+
+func endedFlow(f Flow) Flow { f.Ended, f.Outcome = true, "merged"; return f }
+
+func integratingFlow() Flow {
+	return Flow{PR: prURL, Next: []Step{{Actor: ActorDaemon, Task: "integrate"}}}
+}
+
+func TestMergeOffered(t *testing.T) {
+	t.Parallel()
+	ready := readyPR("a1b2c3d")
+	with := func(f func(*PullRequest)) PullRequest { pr := ready; f(&pr); return pr }
+	tests := []struct {
+		name    string
+		flow    Flow
+		pr      PullRequest
+		loaded  bool
+		merging bool
+		want    bool
+	}{
+		{
+			name:   "ready",
+			flow:   atMergeFlow(),
+			pr:     ready,
+			loaded: true,
+			want:   true,
+		},
+		{
+			name:   "has hooks",
+			flow:   atMergeFlow(),
+			pr:     with(func(pr *PullRequest) { pr.MergeState = "HAS_HOOKS" }),
+			loaded: true,
+			want:   true,
+		},
+		{
+			name:   "unstable",
+			flow:   atMergeFlow(),
+			pr:     with(func(pr *PullRequest) { pr.MergeState = "UNSTABLE" }),
+			loaded: true,
+			want:   true,
+		},
+		{
+			name:   "no pr url",
+			flow:   withPR(atMergeFlow(), ""),
+			pr:     ready,
+			loaded: true,
+		},
+		{
+			name:   "flow ended",
+			flow:   endedFlow(atMergeFlow()),
+			pr:     ready,
+			loaded: true,
+		},
+		{
+			name:   "factory integrating",
+			flow:   integratingFlow(),
+			pr:     ready,
+			loaded: true,
+		},
+		{
+			name: "not loaded",
+			flow: atMergeFlow(),
+			pr:   ready,
+		},
+		{
+			name:   "merged",
+			flow:   atMergeFlow(),
+			pr:     with(func(pr *PullRequest) { pr.State = PRMerged }),
+			loaded: true,
+		},
+		{
+			name:   "draft",
+			flow:   atMergeFlow(),
+			pr:     with(func(pr *PullRequest) { pr.Draft = true }),
+			loaded: true,
+		},
+		{
+			name:   "conflicting",
+			flow:   atMergeFlow(),
+			pr:     with(func(pr *PullRequest) { pr.Mergeable = "CONFLICTING" }),
+			loaded: true,
+		},
+		{
+			name:   "unknown mergeable",
+			flow:   atMergeFlow(),
+			pr:     with(func(pr *PullRequest) { pr.Mergeable = "UNKNOWN" }),
+			loaded: true,
+		},
+		{
+			name:   "blocked",
+			flow:   atMergeFlow(),
+			pr:     with(func(pr *PullRequest) { pr.MergeState = "BLOCKED" }),
+			loaded: true,
+		},
+		{
+			name:   "behind",
+			flow:   atMergeFlow(),
+			pr:     with(func(pr *PullRequest) { pr.MergeState = "BEHIND" }),
+			loaded: true,
+		},
+		{
+			name:    "merge in flight",
+			flow:    atMergeFlow(),
+			pr:      ready,
+			loaded:  true,
+			merging: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Check(t, cmp.Equal(mergeOffered(tt.flow, tt.pr, tt.loaded, tt.merging), tt.want))
+		})
+	}
+}
+
+// mergeModel is a screen at the merge step with a ready PR, read once.
+func mergeModel(t *testing.T) (Model, *fakeStore, *fakePullRequests) {
+	t.Helper()
+	m, st := planModel(t)
+	// Wide enough for the Overview to show a merge's text on one line.
+	m = drive(t, m, tea.WindowSizeMsg{Width: 240, Height: 40})
+	atMergeStep(st)
+	st.FlowV.PR = prURL
+	prs := &fakePullRequests{pr: readyPR("a1b2c3d")}
+	m = refreshed(t, m.WithPullRequests(prs))
+	return m, st, prs
+}
+
+const changedText = "the PR changed since you looked; review the new diff"
+
+func TestMergeHappyPath(t *testing.T) {
+	t.Parallel()
+	m, st, prs := mergeModel(t)
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "merge PR"))
+	m = drive(t, m, press("ctrl+s"))
+	merges := prs.mergeCalls()
+	assert.Assert(t, cmp.Len(merges, 1))
+	assert.Check(t, cmp.Equal(merges[0].HeadSHA, "a1b2c3d"))
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "merged — waiting for factory to close the plan"))
+
+	st.mu.Lock()
+	st.FlowV.Ended, st.FlowV.Outcome = true, "merged"
+	st.mu.Unlock()
+	m = drive(t, m, pollMsg{})
+	assert.Check(t, !contains(ansi.Strip(m.Content()), "merged —"))
+}
+
+func TestMergeHeadChangedBeforeMerge(t *testing.T) {
+	t.Parallel()
+	m, _, prs := mergeModel(t)
+	prs.setPR(readyPR("d4e5f6a"))
+	m = drive(t, m, press("ctrl+s"))
+	assert.Check(t, cmp.Len(prs.mergeCalls(), 0))
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), changedText))
+	assert.Check(t, cmp.Equal(prs.fetchCount(), 3))
+}
+
+func TestMergeRefetchNoLongerMergeable(t *testing.T) {
+	t.Parallel()
+	m, _, prs := mergeModel(t)
+	conflicting := readyPR("a1b2c3d")
+	conflicting.Mergeable = "CONFLICTING"
+	prs.setPR(conflicting)
+	m = drive(t, m, press("ctrl+s"))
+	assert.Check(t, cmp.Len(prs.mergeCalls(), 0))
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "has conflicts"))
+
+	m, _, prs = mergeModel(t)
+	prs.setErr(errors.New("HTTP 502"))
+	m = drive(t, m, press("ctrl+s"))
+	assert.Check(t, cmp.Len(prs.mergeCalls(), 0))
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "HTTP 502"))
+}
+
+func TestMergeHeadMovedAfterRefetch(t *testing.T) {
+	t.Parallel()
+	m, _, prs := mergeModel(t)
+	prs.setMergeErr(ErrHeadChanged)
+	m = drive(t, m, press("ctrl+s"))
+	assert.Check(t, cmp.Len(prs.mergeCalls(), 1))
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), changedText))
+	assert.Check(t, !contains(ansi.Strip(m.Content()), "merged —"))
+}
+
+func TestMergeError(t *testing.T) {
+	t.Parallel()
+	for name, err := range map[string]error{
+		"api":     errors.New("Pull Request is not mergeable"),
+		"network": &net.OpError{Op: "dial", Err: errors.New("timeout")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m, _, prs := mergeModel(t)
+			prs.setMergeErr(err)
+			m = drive(t, m, press("ctrl+s"))
+			assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), err.Error()))
+			assert.Check(t, !contains(ansi.Strip(m.Content()), "merged —"))
+			assert.Check(t, cmp.Equal(prs.fetchCount(), 3))
+
+			m = polls(t, m, 6)
+			assert.Check(t, !contains(ansi.Strip(m.Content()), err.Error()))
+			assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "#991 · ready to merge (merge commit)"))
+		})
+	}
+}
+
+func TestMergeDoublePress(t *testing.T) {
+	t.Parallel()
+	m, _, prs := mergeModel(t)
+	m = quiet(m)
+	prs.mu.Lock()
+	prs.block = make(chan struct{})
+	prs.mu.Unlock()
+
+	m, cmd := m.Update(press("ctrl+s"))
+	var second tea.Cmd
+	m, second = m.Update(press("ctrl+s"))
+	assert.Check(t, second == nil, "the second ctrl+s started something")
+
+	done := make(chan []tea.Msg, 1)
+	go func() { done <- run(t, cmd) }()
+	close(prs.block)
+	var msgs []tea.Msg
+	select {
+	case msgs = <-done:
+	case <-time.After(cmdWait):
+		t.Fatal("the merge did not finish")
+	}
+	for _, msg := range msgs {
+		m = drive(t, m, msg)
+	}
+	assert.Check(t, cmp.Len(prs.mergeCalls(), 1))
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "merged —"))
+}
+
+func TestMergeFactoryStillIntegrating(t *testing.T) {
+	t.Parallel()
+	m, st := planModel(t)
+	st.mu.Lock()
+	st.StateV = "integrate"
+	st.FlowV.WaitingOn = string(ActorDaemon)
+	st.FlowV.Next = []Step{{Actor: ActorDaemon, Task: "integrate"}}
+	st.FlowV.PR = prURL
+	st.mu.Unlock()
+	prs := &fakePullRequests{pr: readyPR("a1b2c3d")}
+	m = refreshed(t, m.WithPullRequests(prs))
+	m = drive(t, m, press("ctrl+s"))
+	assert.Check(t, cmp.Len(prs.mergeCalls(), 0))
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "factory still integrating"))
+	assert.Check(t, !contains(ansi.Strip(m.Content()), "merge PR"))
+}
+
+func TestApproveStillWorks(t *testing.T) {
+	t.Parallel()
+	m, _ := planModel(t)
+	m = refreshed(t, m)
+	assert.Assert(t, ReadyToApprove(m.flow), "the plan should be ready to approve")
+	k := m.keys()
+	assert.Check(t, cmp.Equal(k.SendPlan.Help().Desc, "approve plan"))
+	assert.Check(t, k.SendPlan.Enabled())
 }

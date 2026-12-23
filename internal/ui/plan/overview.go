@@ -457,7 +457,11 @@ func (m Model) currentBody(cur string, w int) []string {
 		if linkable(pr) {
 			st = st.Hyperlink(pr)
 		}
-		out = append(out, m.sectionHeading("Pull request", m.dim(), w), st.Render(pr), m.style(m.dim()).Render(prLine(m)))
+		out = append(out, m.sectionHeading("Pull request", m.dim(), w), st.Render(pr))
+		// A merge's error can be longer than the pane is wide.
+		for _, l := range strings.Split(ansi.Wrap(prLine(m), max(w-4, 1), ""), "\n") {
+			out = append(out, m.style(m.dim()).Render(l))
+		}
 		for _, d := range m.flow.Deviations {
 			out = append(out, m.style(m.dim()).Render("• ")+clean(d))
 		}

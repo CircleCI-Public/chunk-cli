@@ -273,6 +273,10 @@ type Model struct {
 	prErr     error
 	prPolls   int
 	prSeenURL string
+	// merging is whether a merge is under way, merged whether GitHub took
+	// one, and mergeMsg what the PR section says in place of its status.
+	merging, merged bool
+	mergeMsg        string
 
 	plan  string
 	state string
@@ -767,6 +771,9 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case prMsg:
 		return m.applyPR(msg), nil
 
+	case mergeDoneMsg:
+		return m.applyMerge(msg)
+
 	case claimedMsg:
 		return m.applyClaimed(msg)
 
@@ -924,7 +931,7 @@ func (m Model) applyQueueSaved(msg queueSavedMsg) (Model, tea.Cmd) {
 // or claim of the plan, an approval or event not yet answered, or the wait for
 // factory.
 func (m Model) spinning() bool {
-	return m.creating || m.claiming || m.approving || m.approvingDesign || m.moving != nil
+	return m.merging || m.creating || m.claiming || m.approving || m.approvingDesign || m.moving != nil
 }
 
 // awaitingStatus is whether the status bar holds something still under way
@@ -971,6 +978,10 @@ func (m Model) applyRefresh(msg refreshedMsg) Model {
 	}
 	m.questions = len(msg.structure.OpenQuestions)
 	m.flow = msg.flow
+	// A merge's wait is over once factory ends the plan.
+	if m.flow.Ended && m.merged {
+		m.merged, m.mergeMsg = false, ""
+	}
 	m.restoreCursor(row, had)
 	// The first refresh of a plan opened as it is puts the keyboard where the
 	// plan's phase is about; later moves leave it where it is.
@@ -1122,6 +1133,12 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		next, _ := focus.Step(m.ringStops(), m.current(), key.Matches(msg, k.Ring.Prev))
 		return m.focusStop(next)
 	case key.Matches(msg, k.SendPlan):
+		if m.merging {
+			return m, nil
+		}
+		if mergeOffered(m.flow, m.pr, m.prLoaded, m.merging) {
+			return m.startMerge(m.pr.HeadSHA)
+		}
 		return m.askToApprove(), nil
 	case key.Matches(msg, k.Resume):
 		return m.resume()

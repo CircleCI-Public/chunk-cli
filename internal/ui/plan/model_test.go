@@ -96,7 +96,7 @@ func run(t *testing.T, cmd tea.Cmd) []tea.Msg {
 		}
 		wg.Wait()
 		return slices.Concat(outs...)
-	case approvedMsg, claimedMsg, releasedMsg, designApprovedMsg, startedMsg, refreshedMsg, familiedMsg, commentSavedMsg, queueSavedMsg, createdMsg, editSavedMsg, factoriesMsg, prMsg:
+	case approvedMsg, claimedMsg, releasedMsg, designApprovedMsg, startedMsg, refreshedMsg, familiedMsg, commentSavedMsg, queueSavedMsg, createdMsg, editSavedMsg, factoriesMsg, prMsg, mergeDoneMsg:
 		return []tea.Msg{msg}
 	}
 	return nil

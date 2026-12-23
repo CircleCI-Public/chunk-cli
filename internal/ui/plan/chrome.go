@@ -248,7 +248,7 @@ func (m Model) actionBar() string {
 	_, right := m.barRight()
 	k := m.keys()
 	// What the buttons say is left out of the hints.
-	k.SendPlan.SetEnabled(false)
+	k.SendPlan.SetEnabled(mergeOffered(m.flow, m.pr, m.prLoaded, m.merging))
 	k.SendComments.SetEnabled(false)
 	room := max(inner-lipgloss.Width(right)-2, 0)
 	hints := ansi.Truncate(theme.Help(theme.New(m.dark), room).View(k), room, "…")

@@ -178,6 +178,10 @@ func (m Model) keys() keyMap {
 	k.Resume.SetEnabled(m.resumeOffered())
 	k.StopBuild.SetEnabled(m.stopOffered())
 	m.endKeys(&k)
+	if mergeOffered(m.flow, m.pr, m.prLoaded, m.merging) {
+		k.SendPlan.SetHelp("ctrl+s", "merge PR")
+		k.SendPlan.SetEnabled(true)
+	}
 	return k
 }
 

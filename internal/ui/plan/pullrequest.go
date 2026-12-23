@@ -79,6 +79,9 @@ const prFetchTimeout = 15 * time.Second
 type prMsg struct {
 	pr  PullRequest
 	err error
+	// afterMerge is a read that follows a failed merge: it refreshes the
+	// status but leaves the merge's error on screen.
+	afterMerge bool
 }
 
 func (m Model) fetchPR(url string) tea.Cmd {
@@ -122,9 +125,90 @@ func (m Model) applyPR(msg prMsg) Model {
 	m.prErr = msg.err
 	if msg.err == nil {
 		m.pr = msg.pr
+		// A later read replaces a merge's error, not its success.
+		if !m.merged && !msg.afterMerge {
+			m.mergeMsg = ""
+		}
 	}
 	m.renderLeft()
 	return m
+}
+
+// mergeTimeout bounds a merge: the re-read of the PR and the merge itself.
+const mergeTimeout = 30 * time.Second
+
+// mergedText is what the section says once GitHub took the merge.
+const mergedText = "merged — waiting for factory to close the plan"
+
+// mergeOffered is whether ctrl+s merges the PR now.
+func mergeOffered(f Flow, pr PullRequest, loaded, merging bool) bool {
+	return loaded && !merging && f.PR != "" && !f.Ended && atMerge(f) &&
+		pr.State == PROpen && !pr.Draft && pr.Mergeable == prMergeable &&
+		(pr.MergeState == stateClean || pr.MergeState == stateHasHooks || pr.MergeState == stateUnstable)
+}
+
+// mergeDoneMsg is the end of a merge: merged whether GitHub took it, err why
+// not, pr the PR as last read.
+type mergeDoneMsg struct {
+	merged bool
+	pr     PullRequest
+	err    error
+}
+
+// startMerge merges the PR at once, with the head commit shown on screen. It
+// reads the PR again first, and sends nothing when that is no longer
+// mergeable or its head is not shown.
+func (m Model) startMerge(shown string) (Model, tea.Cmd) {
+	if m.merging {
+		return m, nil
+	}
+	m.merging = true
+	prs, flow, url := m.prs, m.flow, clean(m.flow.PR)
+	parent := m.ctx
+	cmd := func() tea.Msg {
+		ctx, cancel := context.WithTimeout(parent, mergeTimeout)
+		defer cancel()
+		pr, err := prs.PullRequest(ctx, url)
+		if err != nil {
+			return mergeDoneMsg{err: err}
+		}
+		if !mergeOffered(flow, pr, true, false) {
+			return mergeDoneMsg{pr: pr}
+		}
+		if pr.HeadSHA != shown {
+			return mergeDoneMsg{pr: pr, err: ErrHeadChanged}
+		}
+		if err := prs.Merge(ctx, url, pr); err != nil {
+			return mergeDoneMsg{pr: pr, err: err}
+		}
+		return mergeDoneMsg{merged: true, pr: pr}
+	}
+	return m, tea.Batch(cmd, m.spin.Tick)
+}
+
+func (m Model) applyMerge(msg mergeDoneMsg) (Model, tea.Cmd) {
+	m.merging = false
+	if msg.pr.Number != 0 {
+		m.pr = msg.pr
+	}
+	var cmd tea.Cmd
+	switch {
+	case msg.merged:
+		m.merged, m.mergeMsg = true, mergedText
+	default:
+		m.mergeMsg = ""
+		if msg.err != nil {
+			m.mergeMsg = msg.err.Error()
+		}
+		fetch := m.fetchPR(clean(m.flow.PR))
+		cmd = func() tea.Msg {
+			read := fetch().(prMsg)
+			read.afterMerge = true
+			return read
+		}
+	}
+	m.renderLeft()
+	return m, cmd
 }
 
 // atMerge is whether factory waits on the developer's merge-pr step.
@@ -181,6 +265,10 @@ func methodText(method string) string {
 // prLine is the status line drawn under the PR's URL.
 func prLine(m Model) string {
 	switch {
+	case m.merging:
+		return m.spin.View() + "merging…"
+	case m.mergeMsg != "":
+		return m.mergeMsg
 	case m.prs == nil:
 		return "set GITHUB_TOKEN to merge from here"
 	case errors.Is(m.prErr, ErrBadURL):
