@@ -411,13 +411,13 @@ chunk
   holds the claim, so `R` stays hidden while it does.
   In `chunk ui`, the flow list shows the same lines and offers the same `R`
   for the selected flow. `S` is
-  offered while a worker holds the plan, in any state: after a `y` it
+  offered while a worker holds the plan, in any state: after a `y` or enter it
   releases the plan's claim, so the worker stops. The plan stays where it
   is, and `R` claims it again. If the release fails, or answers 409 because
   the claim changed, the screen shows the error and keeps showing who holds
   the plan. The flow list also offers `ctrl+x`, which shows the selected
   flow's preview full screen, and `X`: it
-  deletes the selected plan, its comments and its flow after a y/n question in the footer, where any key but `y` cancels. It is
+  deletes the selected plan, its comments and its flow after a `y/[n]` question in the footer: `y` deletes, enter or any other key cancels. It is
   not offered on a plan a session claims. In `chunk ui`, dragging over the
   flow list selects text within one pane, the flows or the preview (the
   keys list `?` shows is one pane, its whole width), and copies it when
@@ -482,7 +482,7 @@ chunk
   factory waiting on the developer again; comments queued meanwhile are held, and
   after 15 seconds the bar says how long it has waited. While comments
   are saved they cannot be changed. A saved comment is edited at once with
-  `c`, resolved with `r` and deleted with `d` (after a `y`); resolved ones are
+  `c`, resolved with `r` and deleted with `d` (after a `y` (enter cancels)); resolved ones are
   listed last. A comment on a part since rewritten is listed after the plan,
   naming the part it was on.
 
@@ -492,7 +492,7 @@ chunk
   let go, which the status bar says. The key hints, buttons and tabs are not
   selected, and a press there does its own work: a press on the action bar's main button
   sends the comments or approves the plan, a press on a tab switches panes
-  and a press on the confirm prompt's yes confirms. The screen takes the mouse from
+  and a press on the question's `y` confirms. The screen takes the mouse from
   the terminal, so the terminal's own selection does not work on it; this one
   does the same, a line at a time, and keeps to the text: the plan's cursor
   and comment bars, border characters and the frame of a message are not
@@ -518,9 +518,12 @@ chunk
   the other comments, and can be deleted before then. Comments on an edited part follow
   it, or are listed after the plan as for any part rewritten.
 
+  Each y/n question ends with `[y]/n` or `y/[n]`; enter takes the bracketed answer.
+
   `ctrl+s` sends the approval factory requires of you. It approves the plan,
-  after a `y`, when factory waits on you and requires the plan's approval,
-  even if it requires the design's too. The status strip under the header
+  after a `y` or enter, when factory waits on you and requires the plan's approval,
+  even if it requires the design's too. The approval that warns of unsent
+  comments defaults to no. The status strip under the header
   then reads `Next: you approve the plan · ctrl+s`. While factory reviews the
   plan, the strip reads `Now: factory is reviewing the plan`. `ctrl+s` then
   says to wait for the review.
@@ -539,7 +542,7 @@ chunk
 
   A plan may not be started yet (init) and factory waits on you to start it.
   The strip then reads `Next: you start work · ctrl+s`. `ctrl+s` starts it,
-  after a `y`. The strip's Next is who factory waits on: your step when it
+  after a `y` or enter. The strip's Next is who factory waits on: your step when it
   waits on you, else factory's reason it is waiting; a plan waiting on its
   blockers names the first that still blocks.
 
@@ -551,7 +554,7 @@ chunk
   releases the plans it blocks, as a merged one does. Any other key keeps
   the plan.
 
-  `X` deletes the plan, after a `y`, while no factory session claims it:
+  `X` deletes the plan, after a `y` (enter cancels), while no factory session claims it:
   its text, comments and flow go, and the screen closes, back to where it
   was opened from. Factory refuses to delete a plan with sub-plans, and
   the strip says so.

@@ -43,10 +43,6 @@ type keyMap struct {
 	// Open opens the Sub-flows or Related row under the Overview's cursor, or
 	// expands or collapses its Outcome or stage row.
 	Open key.Binding
-	// While approving the plan, or its design, is confirmed. Any other key,
-	// enter too, says no: approving moves the plan on in factory, so it
-	// takes a y.
-	Confirm key.Binding
 	// End asks for a reason, then ends the plan without its PR merging;
 	// DeletePlan asks for a y, then deletes it. At the reason prompt the
 	// End* keys pick the reason.
@@ -112,7 +108,6 @@ func (m Model) keys() keyMap {
 		SaveComment:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "save comment")),
 		CancelComment:   key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
 		Open:            key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open plan")),
-		Confirm:         key.NewBinding(key.WithKeys("y")),
 		End:             key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "end plan")),
 		DeletePlan:      key.NewBinding(key.WithKeys("X"), key.WithHelp("X", "delete plan")),
 		Focus:           key.NewBinding(key.WithKeys("tab"), key.WithHelp("tab", m.focusHelp())),
@@ -181,7 +176,6 @@ func (m Model) keys() keyMap {
 	k.SaveComment.SetEnabled(m.commenting)
 	k.CancelComment.SetEnabled(m.commenting)
 	k.Focus.SetEnabled(!m.commenting)
-	k.Confirm.SetEnabled(m.confirming)
 	k.Resume.SetEnabled(m.resumeOffered())
 	k.StopBuild.SetEnabled(m.stopOffered())
 	m.endKeys(&k)

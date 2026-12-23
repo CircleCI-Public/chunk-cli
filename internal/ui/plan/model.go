@@ -386,6 +386,8 @@ type Model struct {
 	height  int
 
 	confirming bool
+	// confirmDefault is the open question's answer to enter.
+	confirmDefault bool
 	// approvingDesign is set from the developer's y to a design until factory
 	// has the event that approves it; pendingDesign is whether the y being
 	// asked for approves the design rather than the plan.
@@ -1063,12 +1065,11 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 		m.quitting, m.status = false, ""
 	}
 	if m.confirming {
-		m.confirming, m.status = false, ""
-		if !key.Matches(msg, k.Confirm) {
-			m.pendingDelete, m.pendingDesign, m.pendingStart = "", false, false
-			m.pendingDeletePlan, m.pendingStop = false, false
+		if !ui.ConfirmYes(msg.String(), m.confirmDefault) {
+			m.declineConfirm()
 			return m, nil
 		}
+		m.confirming, m.status = false, ""
 		return m.answerYes()
 	}
 	if m.commenting {
@@ -1092,16 +1093,16 @@ func (m Model) updateKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 	case key.Matches(msg, k.Resume):
 		return m.resume()
 	case key.Matches(msg, k.StopBuild):
-		m.confirming, m.pendingStop = true, true
-		m.status = ui.TitleStyle.Render("Stop this plan? The worker lets go of it. ") + confirmButtons
+		m.confirming, m.confirmDefault, m.pendingStop = true, true, true
+		m.status = ui.TitleStyle.Render("Stop this plan? The worker lets go of it. ") + ui.ConfirmHint(m.confirmDefault)
 		return m, nil
 	case key.Matches(msg, k.End):
 		m.askingReason = true
 		m.status = ui.TitleStyle.Render("End plan as: ") + "m complete · c canceled · w won't do · d duplicate · esc keep it"
 		return m, nil
 	case key.Matches(msg, k.DeletePlan):
-		m.confirming, m.pendingDeletePlan = true, true
-		m.status = ui.TitleStyle.Render("Delete this plan, its comments and its flow? ") + confirmButtons
+		m.confirming, m.confirmDefault, m.pendingDeletePlan = true, false, true
+		m.status = ui.TitleStyle.Render("Delete this plan, its comments and its flow? ") + ui.ConfirmHint(m.confirmDefault)
 		return m, nil
 	}
 
@@ -1310,6 +1311,15 @@ func (m Model) focusOn(p pane) (Model, tea.Cmd) {
 	return m, m.focusField(m.field)
 }
 
+// declineConfirm closes the open question with a no: it clears the status
+// and every pending field.
+func (m *Model) declineConfirm() {
+	m.confirming, m.status = false, ""
+	m.pendingDelete = ""
+	m.pendingDesign, m.pendingStart = false, false
+	m.pendingDeletePlan, m.pendingStop = false, false
+}
+
 // askToApprove starts approving the plan, or its design: it asks the
 // developer to confirm, or says why it cannot go yet.
 func (m Model) askToApprove() Model {
@@ -1317,8 +1327,8 @@ func (m Model) askToApprove() Model {
 	switch {
 	case m.built, m.approving, m.approvingDesign, m.startingWork, m.ending, m.deleting, m.moving != nil:
 	case slices.Contains(m.events, prioritize):
-		m.confirming, m.pendingStart = true, true
-		m.status = ui.TitleStyle.Render("Start work on the plan? ") + confirmButtons
+		m.confirming, m.confirmDefault, m.pendingStart = true, true, true
+		m.status = ui.TitleStyle.Render("Start work on the plan? ") + ui.ConfirmHint(m.confirmDefault)
 	case strings.TrimSpace(m.plan) == "":
 		m.status = warn("There is no plan to approve yet.")
 	case !ReadyToApprove(m.flow) && m.inReview():
@@ -1330,17 +1340,17 @@ func (m Model) askToApprove() Model {
 	case approval(m.flow) == planstate.ApproveForUnits && (queued > 0 || m.openComments() > 0):
 		m.status = warn("Send or resolve your comments first; then ctrl+s approves the design.")
 	case approval(m.flow) == planstate.ApproveForUnits:
-		m.confirming, m.pendingDesign = true, true
-		m.status = ui.TitleStyle.Render("Approve the design, so chunk writes the units? ") + confirmButtons
+		m.confirming, m.confirmDefault, m.pendingDesign = true, true, true
+		m.status = ui.TitleStyle.Render("Approve the design, so chunk writes the units? ") + ui.ConfirmHint(m.confirmDefault)
 	// Only a screen that closes on approval loses its queued comments: one
 	// that stays open keeps them for the next time factory takes comments.
 	case queued > 0 && !m.back:
-		m.confirming = true
+		m.confirming, m.confirmDefault = true, false
 		m.status = ui.TitleStyle.Render(fmt.Sprintf("Your %d unsent %s will be lost when this screen closes. Approve this plan and build it? ",
-			queued, plural(queued, "comment", "comments"))) + confirmButtons
+			queued, plural(queued, "comment", "comments"))) + ui.ConfirmHint(m.confirmDefault)
 	default:
-		m.confirming = true
-		m.status = ui.TitleStyle.Render("Approve this plan and build it? ") + confirmButtons
+		m.confirming, m.confirmDefault = true, true
+		m.status = ui.TitleStyle.Render("Approve this plan and build it? ") + ui.ConfirmHint(m.confirmDefault)
 	}
 	return m
 }

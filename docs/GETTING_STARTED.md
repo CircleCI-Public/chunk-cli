@@ -346,7 +346,7 @@ with who the flow waits on and why. Flows are yours wherever
 blocker is active, including while it waits on you or on factory. When `R` isn't offered, the header's right-hand end
 (where it otherwise shows `✓ local`) says why. For example, it names the session
 or worker that holds the claim, or a blocker that isn't Done. `X` deletes the selected
-plan, its comments and its flow after a y/n question (any key but `y` cancels);
+plan, its comments and its flow after a `y/[n]` question (`y` deletes; enter or any other key cancels);
 it isn't offered on a plan a session holds. `q` quits. `?` lists every key. Opening or
 reading a plan never claims it, and needs no local checkout of its repo; the
 title and request you type for a new plan do, and `R` claims a plan nobody
@@ -376,7 +376,7 @@ being built or to do, and the pull request.
 The Overview then shows the worker at work: its hostname, its headless items
 and any error it reports. If a Claude Code session holds the plan's claim, the
 Overview names it and offers neither `R` nor `S`. A build that looks stuck can
-be stopped with `S` (after a `y`), which releases the worker's claim; the plan
+be stopped with `S` (after a `y` or enter), which releases the worker's claim; the plan
 stays where it is, and `R` claims it again. `x` ends a plan, and stops its
 build with it.
 `esc` goes back to your plans with the plan kept. Quitting with a request or
