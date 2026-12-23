@@ -346,7 +346,7 @@ with who the flow waits on and why. Flows are yours wherever
 blocker is active, including while it waits on you or on factory. When `R` isn't offered, the header's right-hand end
 (where it otherwise shows `✓ local`) says why. For example, it names the session
 or worker that holds the claim, or a blocker that isn't Done. `X` deletes the selected
-plan, its comments and its flow after a y/n question (any key but `y` cancels);
+plan, its comments and its flow after a `y/[n]` question (`y` deletes; enter or any other key cancels);
 it isn't offered on a plan a session holds. `q` quits. `?` lists every key. Opening or
 reading a plan never claims it, and needs no local checkout of its repo; the
 title and request you type for a new plan do, and `R` claims a plan nobody

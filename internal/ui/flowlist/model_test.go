@@ -436,7 +436,7 @@ func TestDelete(t *testing.T) {
 			d.send(press('X'))
 			got := d.content()
 			assert.Check(t, cmp.Contains(got, asking))
-			assert.Check(t, cmp.Contains(got, "y / n"))
+			assert.Check(t, cmp.Contains(got, "y/[n]"))
 			assert.Check(t, !strings.Contains(got, "X delete plan"), "help bar shown while asking:\n%s", got)
 			d.send(press('y'))
 			assert.Check(t, cmp.DeepEqual(d.next(), flowlist.DeleteMsg{ID: "a", Title: "Alpha"}))

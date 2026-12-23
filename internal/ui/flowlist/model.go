@@ -19,6 +19,7 @@ import (
 
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/plan"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
@@ -566,11 +567,11 @@ func (m *Model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if handled := m.beginZoom(msg, k); handled {
 		return nil
 	}
-	// An open question takes the key first; anything but y cancels it.
+	// An open question takes the key first; it deletes only on a yes, its default being no.
 	if m.ask != "" {
 		id, title := m.ask, m.askTitle
 		m.ask, m.askTitle = "", ""
-		if msg.String() == "y" && slices.ContainsFunc(m.flows, func(f circleci.Flow) bool { return f.ID == id }) {
+		if ui.ConfirmYes(msg.String(), false) && slices.ContainsFunc(m.flows, func(f circleci.Flow) bool { return f.ID == id }) {
 			return func() tea.Msg { return DeleteMsg{ID: id, Title: title} }
 		}
 		return nil

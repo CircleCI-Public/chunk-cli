@@ -417,7 +417,7 @@ chunk
   the claim changed, the screen shows the error and keeps showing who holds
   the plan. The flow list also offers `ctrl+x`, which shows the selected
   flow's preview full screen, and `X`: it
-  deletes the selected plan, its comments and its flow after a y/n question in the footer, where any key but `y` cancels. It is
+  deletes the selected plan, its comments and its flow after a `y/[n]` question in the footer: `y` deletes, enter or any other key cancels. It is
   not offered on a plan a session claims. In `chunk ui`, dragging over the
   flow list selects text within one pane, the flows or the preview (the
   keys list `?` shows is one pane, its whole width), and copies it when

@@ -14,6 +14,7 @@ import (
 
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/planstate"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/theme"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/zoom"
 )
@@ -101,7 +102,7 @@ func (m Model) footerLines() []string {
 	bar := theme.Help(m.styles, m.width-2).View(m.keys())
 	rows := []string{"  " + bar}
 	if m.ask != "" {
-		rows[0] = "  " + m.styles.Emphasis.Render("Delete this plan, its comments and its flow? ") + "y / n"
+		rows[0] = "  " + m.styles.Emphasis.Render("Delete this plan, its comments and its flow? ") + ui.ConfirmHint(false)
 	}
 	if m.note != "" {
 		for _, line := range strings.Split(m.note, "\n") {
