@@ -231,3 +231,147 @@ func TestScreenMouseModeWhileZoomed(t *testing.T) {
 	s.Model.SetZoom(false)
 	assert.Check(t, cmp.Equal(s.View().MouseMode, tea.MouseModeCellMotion))
 }
+
+// newForm is a new plan's screen, the keyboard on its form.
+func newForm(t *testing.T, width, height int) Model {
+	t.Helper()
+	m := New(context.Background(), newFakeStore(), "")
+	return drive(t, m, tea.WindowSizeMsg{Width: width, Height: height})
+}
+
+// formRows is the screen as text, each row's trailing spaces trimmed:
+// the form's values are padded to the screen's width.
+func formRows(m Model) string {
+	rows := strings.Split(ansi.Strip(m.Content()), "\n")
+	for i, r := range rows {
+		rows[i] = strings.TrimRight(r, " ")
+	}
+	return strings.Join(rows, "\n")
+}
+
+func TestCtrlXShowsTheNewPlanForm(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		width, height int
+	}{
+		{
+			name:   "wide",
+			width:  120,
+			height: 40,
+		},
+		{
+			// Below narrowBelow: one pane at a time.
+			name:   "narrow",
+			width:  80,
+			height: 40,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newForm(t, tc.width, tc.height)
+			m = typeText(t, m, "Fix login")
+			m = drive(t, m, press("enter")) // Title to Factory
+			m = drive(t, m, press("enter")) // Factory to Request
+			m = typeText(t, m, "The login page 500s")
+			before := ansi.Strip(m.Content())
+
+			m = drive(t, m, ctrlX)
+			assert.Assert(t, m.Zoomed())
+			got := formRows(m)
+			rows := strings.Split(got, "\n")
+			assert.Check(t, cmp.Len(rows, tc.height))
+			assert.Check(t, cmp.Contains(rows[len(rows)-1], "leave full screen"))
+			assert.Check(t, !strings.ContainsAny(got, "╭▌"), "chrome in fullscreen:\n%s", got)
+			for _, want := range []string{"Title\nFix login\n", "Factory\nOrg default\n", "Request\nThe login page 500s"} {
+				assert.Check(t, cmp.Contains(got, want))
+			}
+
+			// Read-only: typing changes nothing.
+			m = typeText(t, m, "xq")
+			assert.Check(t, m.Zoomed())
+			assert.Check(t, cmp.Equal(m.input.Value(), "The login page 500s"))
+
+			m = drive(t, m, press("esc"))
+			assert.Check(t, !m.Zoomed())
+			assert.Check(t, cmp.Equal(m.field, fieldRequest))
+			assert.Check(t, cmp.Equal(ansi.Strip(m.Content()), before))
+		})
+	}
+}
+
+func TestCtrlXOnAnEmptyNewPlanFormIsNotBlank(t *testing.T) {
+	t.Parallel()
+	m := drive(t, newForm(t, 120, 40), ctrlX)
+	got := formRows(m)
+	for _, want := range []string{"Title\n", "Factory\nOrg default\n", "Request"} {
+		assert.Check(t, cmp.Contains(got, want))
+	}
+	// Empty fields show no placeholder, so a copy takes only what was typed.
+	assert.Check(t, !strings.Contains(got, titlePlaceholder))
+	assert.Check(t, !strings.Contains(got, requestPlaceholder))
+}
+
+func TestNewPlanFormInFullScreenScrolls(t *testing.T) {
+	t.Parallel()
+	m := newForm(t, 120, 20)
+	// Short lines keep the request under the textarea's character limit.
+	lines := make([]string, 40)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("r%d", i)
+	}
+	m.input.SetValue(strings.Join(lines, "\n"))
+	before := ansi.Strip(m.Content())
+
+	m = drive(t, m, ctrlX)
+	end := formRows(m)
+	// It opens at the end, where the typing was.
+	assert.Check(t, cmp.Contains(end, "\nr39\n"), "not at the end:\n%s", end)
+	assert.Check(t, !strings.Contains(end, "Title\n"))
+	m = drive(t, m, tea.KeyPressMsg{Code: tea.KeyPgUp})
+	assert.Check(t, formRows(m) != end, "pgup did not scroll")
+	m = drive(t, m, press("esc"))
+	assert.Check(t, cmp.Equal(ansi.Strip(m.Content()), before))
+}
+
+// A create still under way when full screen opens shows above the form,
+// and once it lands full screen shows the created plan's Overview.
+func TestNewPlanFormInFullScreenWhileCreating(t *testing.T) {
+	t.Parallel()
+	m := newForm(t, 120, 40)
+	m.titleInput.SetValue("Fix login")
+	m.input.SetValue("The login page 500s")
+	m = pressAll(t, m, "enter", "enter") // Title to Factory to Request
+	var create tea.Cmd
+	m, create = quiet(m).Update(press("enter")) // sends; the create is held
+	assert.Assert(t, m.creating)
+
+	m = drive(t, m, ctrlX)
+	got := formRows(m)
+	creating, title := strings.Index(got, "Creating the plan…"), strings.Index(got, "Title\nFix login")
+	assert.Check(t, creating >= 0 && title > creating, "spinner not above the form:\n%s", got)
+
+	for _, msg := range run(t, create) {
+		m = drive(t, m, msg)
+	}
+	assert.Assert(t, m.created)
+	assert.Check(t, m.Zoomed())
+	got = formRows(m)
+	assert.Check(t, !strings.Contains(got, "Factory\nOrg default"), "form still shows:\n%s", got)
+	m = drive(t, m, press("esc"))
+	assert.Check(t, !m.Zoomed())
+	assert.Check(t, cmp.Contains(ansi.Strip(m.Content()), "Overview"))
+}
+
+func TestNewPlanFormInFullScreenWrapsALongTitle(t *testing.T) {
+	t.Parallel()
+	m := newForm(t, 120, 40)
+	title := strings.Repeat("word ", 40) + "END" // wider than 120 cells
+	m.titleInput.SetValue(title)
+	m = drive(t, m, ctrlX)
+	got := ansi.Strip(m.Content())
+	assert.Check(t, cmp.Contains(got, "END"), "title cut off:\n%s", got)
+	for _, l := range strings.Split(got, "\n") {
+		assert.Check(t, ansi.StringWidth(l) <= 120, "row wider than the screen: %q", l)
+	}
+}

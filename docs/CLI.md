@@ -363,7 +363,8 @@ chunk
   `Building · Now: Build unit · Unit 2: parser · Next: chunk: build-unit`
   (`Next: you approve the plan · ctrl+s`, `Waiting on <blocker>`). The pane on
   the left is titled New plan until the plan exists and holds the Title, Factory
-  and Request boxes, then Overview. The Overview shows the plan's Outcome; its Sub-flows, the open
+  and Request boxes, then Overview. On a new plan, `ctrl+x` on that pane shows the
+  title, factory and request as plain text, full screen. The Overview shows the plan's Outcome; its Sub-flows, the open
   sub-plans; an Activity timeline of the stages (Created, Planning, Building,
   Integrating, Done), newest first, where each stage holds what this screen
   saw happen in it (your request and chunk's own failures; a stage's log

@@ -1848,6 +1848,12 @@ func (m *Model) renderRequest() {
 	if m.creating {
 		b.WriteString(m.style(m.purple()).Render(m.spin.View() + "Creating the plan…"))
 	}
+	if m.zoomed {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(m.formText(w))
+	}
 	// The pane follows what is added to it unless the developer has scrolled
 	// up to read, when it stays where they are.
 	follow := m.overviewView.AtBottom()
@@ -1955,6 +1961,19 @@ func (m Model) inputBoxes() string {
 	return m.box("Title", m.field == fieldTitle, m.titleInput.View()) + "\n" +
 		m.factoryBoxView() + "\n" +
 		m.box("Request", m.field == fieldRequest, m.input.View())
+}
+
+// formText is the new plan's form as plain text for full screen: each box's
+// label, then what it holds, wrapped to w cells. No borders, so the
+// terminal's own selection copies only what was typed.
+func (m Model) formText(w int) string {
+	wrap := lipgloss.NewStyle().Width(w)
+	field := func(name, value string) string {
+		return ui.TitleStyle.Render(name) + "\n" + wrap.Render(value)
+	}
+	return field("Title", m.titleInput.Value()) + "\n\n" +
+		field("Factory", m.factoryLabels()[m.factory]) + "\n\n" +
+		field("Request", m.input.Value())
 }
 
 // box is a titled box as wide as the pane's content.
