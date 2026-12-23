@@ -266,7 +266,7 @@ chunk
   a key means the same thing on both screens. `↑↓` and `j k` move,
   `g`/`G` and `home`/`end` go to the first and last, `pgup`/`pgdn` page and
   `ctrl+u`/`ctrl+d` page by half, on every list and pane. `?` shows every key the screen answers to; `?` or `esc` closes it. `enter` goes in or confirms and `esc` goes
-  back one level, cancelling a comment, selection or prompt first when there is one; `esc` never quits, so where there is nowhere to go back to it does nothing. `q`, wherever no text is being typed, closes the screen: a plan opened from the list goes back to it, and the list, or a screen run on its own, quits. `ctrl+c` always quits, from any screen; where that would drop unsent comments or a request it asks for a second press first. `ctrl+o` shows a chat beside any
+  back one level, cancelling a comment, selection or prompt first when there is one; `esc` never quits, so where there is nowhere to go back to it does nothing. `q`, wherever no text is being typed, closes the screen: a plan opened from the list goes back to it, and the list, or a screen run on its own, quits. `ctrl+c` always quits, from any screen; where that would drop unsent comments or a request it asks for a second press first, naming each plan that holds them and what it holds. `ctrl+o` shows a chat beside any
   screen, and hides it. `ctrl+x` shows the pane with the keyboard full
   screen, without the other panes, borders or footer, and gives the mouse back
   to the terminal so its own selection copies the text; `ctrl+x` or `esc`
@@ -635,7 +635,7 @@ chunk
   to the plans with the plan kept; `ctrl+p` does too, to switch to another
   plan. `ctrl+c` quits. Each opened plan keeps its own activity. An approved plan's screen stays open on its Overview, which
   follows the build from factory. Quitting with a request or comments unsent
-  in any plan asks for a second `ctrl+c`; plans and saved comments stay in
+  in any plan asks for a second `ctrl+c`, naming each such plan and what it holds; plans and saved comments stay in
   factory, and each plan's worker keeps planning after chunk closes, but the
   activity shown and an unsent request are not kept. Closing the dashboard
   stops no planning or build: both run on the worker, and `S` is how to stop
