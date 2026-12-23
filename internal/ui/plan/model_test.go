@@ -589,6 +589,14 @@ func TestCreateFails(t *testing.T) {
 	assert.Check(t, !m.created && !m.creating)
 	assert.Check(t, cmp.Equal(m.factory, 1), "a failed create dropped the factory chosen")
 
+	// Full screen shows the failure above the form.
+	m = drive(t, m, ctrlX)
+	got := formRows(m)
+	failed, title := strings.Index(got, "Could not create the plan: factory is down"), strings.Index(got, "Title\nTitle")
+	assert.Check(t, failed >= 0 && title > failed, "failure not above the form:\n%s", got)
+	m = drive(t, m, press("esc"))
+	assert.Assert(t, !m.Zoomed())
+
 	// Sending again, once factory is back, creates it.
 	store.CreateErr = nil
 	m = drive(t, m, press("enter"))
