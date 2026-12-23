@@ -2,8 +2,14 @@ package github_test
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"gotest.tools/v3/assert"
+	"gotest.tools/v3/assert/cmp"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/github"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakes"
@@ -198,4 +204,165 @@ func TestFetchPRProgress(t *testing.T) {
 	if got.ChangesRequested {
 		t.Fatalf("a reviewer who went on to approve still blocks: %+v", got)
 	}
+}
+
+func TestParsePullRequestURL(t *testing.T) {
+	tests := []struct {
+		name    string
+		url     string
+		owner   string
+		repo    string
+		number  int
+		wantErr bool
+	}{
+		{
+			name:   "plain",
+			url:    "https://github.com/CircleCI-Public/chunk-cli/pull/991",
+			owner:  "CircleCI-Public",
+			repo:   "chunk-cli",
+			number: 991,
+		},
+		{
+			name:   "trailing slash",
+			url:    "https://github.com/o/r/pull/7/",
+			owner:  "o",
+			repo:   "r",
+			number: 7,
+		},
+		{
+			name:   "fragment",
+			url:    "https://github.com/o/r/pull/7#issuecomment-1",
+			owner:  "o",
+			repo:   "r",
+			number: 7,
+		},
+		{
+			name:   "enterprise host",
+			url:    "https://ghe.example.com/o/r/pull/3",
+			owner:  "o",
+			repo:   "r",
+			number: 3,
+		},
+		{
+			name:    "http",
+			url:     "http://github.com/o/r/pull/3",
+			wantErr: true,
+		},
+		{
+			name:    "issue not pull",
+			url:     "https://github.com/o/r/issues/3",
+			wantErr: true,
+		},
+		{
+			name:    "no number",
+			url:     "https://github.com/o/r/pull/",
+			wantErr: true,
+		},
+		{
+			name:    "not a number",
+			url:     "https://github.com/o/r/pull/x",
+			wantErr: true,
+		},
+		{
+			name:    "extra path",
+			url:     "https://github.com/o/r/pull/3/files",
+			wantErr: true,
+		},
+		{
+			name:    "empty",
+			url:     "",
+			wantErr: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			owner, repo, number, err := github.ParsePullRequestURL(tt.url)
+			if tt.wantErr {
+				assert.Check(t, cmp.ErrorIs(err, github.ErrBadPullRequestURL))
+				return
+			}
+			assert.NilError(t, err)
+			assert.Check(t, cmp.Equal(owner, tt.owner))
+			assert.Check(t, cmp.Equal(repo, tt.repo))
+			assert.Check(t, cmp.Equal(number, tt.number))
+		})
+	}
+}
+
+func TestPullRequestStatus(t *testing.T) {
+	gh := fakes.NewFakeGitHub()
+	srv := httptest.NewServer(gh)
+	t.Cleanup(srv.Close)
+	gh.SetPullRequestProgress(991, `{"number":991,"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE",
+		"mergeStateStatus":"CLEAN","viewerDefaultMergeMethod":"SQUASH","baseRefName":"main",
+		"headRefName":"factory/add-retries","headRefOid":"a1b2c3d4e5f6"}`)
+	c := newTestClient(t, srv)
+
+	st, err := c.PullRequestStatus(t.Context(), "https://github.com/o/r/pull/991")
+	assert.NilError(t, err)
+	assert.Check(t, cmp.DeepEqual(st, github.PullRequestStatus{
+		Number: 991, State: "OPEN", Mergeable: "MERGEABLE", MergeState: "CLEAN",
+		Method: "SQUASH", Base: "main", Head: "factory/add-retries", HeadSHA: "a1b2c3d4e5f6",
+	}))
+
+	_, err = c.PullRequestStatus(t.Context(), "https://github.com/o/r/issues/1")
+	assert.Check(t, cmp.ErrorIs(err, github.ErrBadPullRequestURL)) // no request is made
+}
+
+func TestPullRequestDiff(t *testing.T) {
+	gh := fakes.NewFakeGitHub()
+	srv := httptest.NewServer(gh)
+	t.Cleanup(srv.Close)
+	gh.SetPullRequestDiff(991, "diff --git a/x b/x\n+added\n")
+	gh.RefuseDiff(992, http.StatusNotAcceptable)
+	gh.RefuseDiff(993, http.StatusNotFound)
+	c := newTestClient(t, srv)
+
+	got, err := c.PullRequestDiff(t.Context(), "https://github.com/o/r/pull/991")
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Equal(got, "diff --git a/x b/x\n+added\n"))
+
+	_, err = c.PullRequestDiff(t.Context(), "https://github.com/o/r/pull/992")
+	assert.Check(t, cmp.ErrorIs(err, github.ErrDiffTooLarge))
+
+	_, err = c.PullRequestDiff(t.Context(), "https://github.com/o/r/pull/993")
+	assert.Check(t, err != nil)
+	assert.Check(t, !errors.Is(err, github.ErrDiffTooLarge))
+}
+
+func TestMergePullRequest(t *testing.T) {
+	gh := fakes.NewFakeGitHub()
+	srv := httptest.NewServer(gh)
+	t.Cleanup(srv.Close)
+	gh.SetPullRequestProgress(991, `{"number":991,"headRefOid":"a1b2c3d"}`)
+	gh.SetPullRequestProgress(992, `{"number":992,"headRefOid":"zzz"}`)
+	gh.SetPullRequestProgress(993, `{"number":993,"headRefOid":"a1"}`)
+	gh.RefuseMerge(993, http.StatusMethodNotAllowed, "Pull Request is not mergeable")
+	gh.SetPullRequestProgress(994, `{"number":994,"headRefOid":"a1"}`)
+	gh.RefuseMerge(994, http.StatusForbidden, "Resource not accessible by integration")
+	c := newTestClient(t, srv)
+
+	t.Run("ok records method and sha", func(t *testing.T) {
+		err := c.MergePullRequest(t.Context(), "https://github.com/o/r/pull/991", "SQUASH", "a1b2c3d")
+		assert.NilError(t, err)
+		merges := gh.Merges()
+		assert.Check(t, cmp.DeepEqual(merges, []fakes.Merge{{Number: 991, Method: "squash", SHA: "a1b2c3d"}}))
+	})
+	t.Run("head moved is ErrHeadChanged", func(t *testing.T) {
+		err := c.MergePullRequest(t.Context(), "https://github.com/o/r/pull/992", "MERGE", "a1b2c3d")
+		assert.Check(t, cmp.ErrorIs(err, github.ErrHeadChanged))
+	})
+	t.Run("405 carries GitHub's message", func(t *testing.T) {
+		err := c.MergePullRequest(t.Context(), "https://github.com/o/r/pull/993", "REBASE", "a1")
+		assert.Check(t, err != nil)
+		assert.Check(t, !errors.Is(err, github.ErrHeadChanged))
+		assert.Check(t, cmp.ErrorContains(err, "Pull Request is not mergeable"))
+	})
+	t.Run("403 carries GitHub's message", func(t *testing.T) {
+		err := c.MergePullRequest(t.Context(), "https://github.com/o/r/pull/994", "MERGE", "a1")
+		assert.Check(t, cmp.ErrorContains(err, "Resource not accessible by integration"))
+		assert.Assert(t, err != nil)
+		assert.Check(t, !strings.Contains(err.Error(), "open a pull request"))
+		assert.Check(t, cmp.ErrorContains(err, "merge a pull request"))
+	})
 }

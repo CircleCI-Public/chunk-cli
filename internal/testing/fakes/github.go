@@ -26,6 +26,16 @@ type FakeGitHub struct {
 	pullRefusal   *pullRefusal
 	pulls         []OpenedPullRequest
 	progress      map[int]string // pull request number → its JSON for the progress query
+	diffs         map[int]string
+	diffRefusals  map[int]int
+	mergeRefusals map[int]pullRefusal
+	merges        []Merge
+}
+
+// Merge is a merge the fake accepted.
+type Merge struct {
+	Number      int
+	Method, SHA string
 }
 
 type pullRefusal struct {
@@ -56,6 +66,8 @@ func NewFakeGitHub() *FakeGitHub {
 	r.GET("/repos/:owner/:repo", f.handleRepo)
 	r.POST("/repos/:owner/:repo/pulls", f.handleCreatePull)
 	r.GET("/repos/:owner/:repo/pulls", f.handleListPulls)
+	r.GET("/repos/:owner/:repo/pulls/:number", f.handleGetPull)
+	r.PUT("/repos/:owner/:repo/pulls/:number/merge", f.handleMergePull)
 	return f
 }
 
@@ -176,6 +188,103 @@ func (f *FakeGitHub) SetPullRequestProgress(number int, pr string) {
 	})
 }
 
+// SetPullRequestDiff sets the diff GET /repos/{owner}/{repo}/pulls/{number}
+// returns for the diff media type.
+func (f *FakeGitHub) SetPullRequestDiff(number int, diff string) {
+	f.set(func() {
+		if f.diffs == nil {
+			f.diffs = map[int]string{}
+		}
+		f.diffs[number] = diff
+	})
+}
+
+// RefuseDiff makes the diff of a pull request fail with status.
+func (f *FakeGitHub) RefuseDiff(number, status int) {
+	f.set(func() {
+		if f.diffRefusals == nil {
+			f.diffRefusals = map[int]int{}
+		}
+		f.diffRefusals[number] = status
+	})
+}
+
+// RefuseMerge makes merging a pull request fail with status and message.
+func (f *FakeGitHub) RefuseMerge(number, status int, message string) {
+	f.set(func() {
+		if f.mergeRefusals == nil {
+			f.mergeRefusals = map[int]pullRefusal{}
+		}
+		body, _ := json.Marshal(gin.H{"message": message})
+		f.mergeRefusals[number] = pullRefusal{status: status, body: string(body)}
+	})
+}
+
+// Merges are the merges accepted so far, oldest first.
+func (f *FakeGitHub) Merges() []Merge {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return append([]Merge(nil), f.merges...)
+}
+
+func (f *FakeGitHub) handleGetPull(c *gin.Context) {
+	if c.GetHeader("authorization") == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": "Bad credentials"})
+		return
+	}
+	number, _ := strconv.Atoi(c.Param("number"))
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if c.GetHeader("Accept") != "application/vnd.github.diff" {
+		c.JSON(http.StatusNotFound, gin.H{"message": "Not Found"})
+		return
+	}
+	if status, ok := f.diffRefusals[number]; ok {
+		c.JSON(status, gin.H{"message": http.StatusText(status)})
+		return
+	}
+	diff, ok := f.diffs[number]
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"message": "Not Found"})
+		return
+	}
+	c.Data(http.StatusOK, "text/plain", []byte(diff))
+}
+
+func (f *FakeGitHub) handleMergePull(c *gin.Context) {
+	if c.GetHeader("authorization") == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"message": "Bad credentials"})
+		return
+	}
+	var in struct {
+		MergeMethod string `json:"merge_method"`
+		SHA         string `json:"sha"`
+	}
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "Problems parsing JSON"})
+		return
+	}
+	number, _ := strconv.Atoi(c.Param("number"))
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r, ok := f.mergeRefusals[number]; ok {
+		c.Data(r.status, "application/json", []byte(r.body))
+		return
+	}
+	var head struct {
+		HeadRefOid string `json:"headRefOid"`
+	}
+	if pr, ok := f.progress[number]; ok {
+		_ = json.Unmarshal([]byte(pr), &head)
+		if in.SHA != head.HeadRefOid {
+			c.JSON(http.StatusConflict, gin.H{"message": "Head branch was modified. Review and try the merge again."})
+			return
+		}
+	}
+	f.merges = append(f.merges, Merge{Number: number, Method: in.MergeMethod, SHA: in.SHA})
+	c.JSON(http.StatusOK, gin.H{"merged": true})
+}
+
 func (f *FakeGitHub) SetRateLimit(resp string) { f.set(func() { f.rateLimit = resp }) }
 
 func (f *FakeGitHub) set(fn func()) {
@@ -240,7 +349,7 @@ func (f *FakeGitHub) handleGraphQL(c *gin.Context) {
 		number, _ := body.Variables["number"].(float64)
 		pr, ok := f.progress[int(number)]
 		if !ok {
-			pr = `{"state":"OPEN","isDraft":false,"reviewRequests":{"totalCount":0},"reviews":{"totalCount":0,"nodes":[]},"reviewThreads":{"nodes":[]},"commits":{"nodes":[]}}`
+			pr = `{"number":0,"state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","viewerDefaultMergeMethod":"MERGE","baseRefName":"main","headRefName":"feature","headRefOid":"0000000","reviewRequests":{"totalCount":0},"reviews":{"totalCount":0,"nodes":[]},"reviewThreads":{"nodes":[]},"commits":{"nodes":[]}}`
 		}
 		c.Data(http.StatusOK, "application/json", []byte(`{"data":{"repository":{"pullRequest":`+pr+`}}}`))
 
