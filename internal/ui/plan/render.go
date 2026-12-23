@@ -205,7 +205,7 @@ func (m Model) inline(s string) string {
 		case t == "[AGENT]":
 			return m.style(m.purple()).Bold(true).Render(t)
 		case strings.HasPrefix(t, "`"):
-			return lipgloss.NewStyle().Foreground(m.green()).Background(m.sunk()).Render(" " + strings.Trim(t, "`") + " ")
+			return lipgloss.NewStyle().Foreground(m.green()).Render(strings.Trim(t, "`"))
 		case strings.HasPrefix(t, "**"):
 			return lipgloss.NewStyle().Bold(true).Render(strings.Trim(t, "*"))
 		}
