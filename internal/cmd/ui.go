@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 
@@ -242,8 +243,26 @@ func newChatModel(ctx context.Context, root string) func() chat.Model {
 			}
 			return chatUpdate(l), nil
 		}
-		return chat.New(ctx, send, poll)
+		brief := func(_ context.Context, screen string) (string, error) {
+			// The reply that holds the brief is read by the next poll.
+			out, err := chunkd.DraftChatBrief(chunkd.ChatBriefRequest{Root: root, Context: screen})
+			return out.Op, briefRefusal(err)
+		}
+		return chat.New(ctx, send, poll).WithBrief(brief)
 	}
+}
+
+// briefRefusal is err, with the daemon's 409 for a chat that is answering or a
+// brief already being drafted said as /plan's own words.
+func briefRefusal(err error) error {
+	var refused *chunkd.SessionRefused
+	if !errors.As(err, &refused) || refused.Status != http.StatusConflict {
+		return err
+	}
+	if strings.Contains(refused.Message, "brief") {
+		return errors.New("A plan brief is being drafted; type /plan once it is done") //nolint:staticcheck // shown to the developer as a sentence
+	}
+	return errors.New("The chat is answering; type /plan once it is done") //nolint:staticcheck // shown to the developer as a sentence
 }
 
 // chatUpdate is a chat session's log as the chat shows it. An event of a kind
@@ -257,7 +276,7 @@ func chatUpdate(l chunkd.SessionLog) chat.Update {
 		case chunkd.SessionLogActivity:
 			u.Entries = append(u.Entries, chat.Entry{Activity: e.Text})
 		case chunkd.SessionLogReply:
-			u.Entries = append(u.Entries, chat.Entry{Reply: e.Text})
+			u.Entries = append(u.Entries, chat.Entry{Reply: e.Text, Op: e.Op})
 		case chunkd.SessionLogProblem:
 			u.Entries = append(u.Entries, chat.Entry{Problem: e.Text})
 		}

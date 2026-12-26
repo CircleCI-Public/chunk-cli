@@ -8,6 +8,10 @@ import (
 // ErrNoWorker is Claim's error when no live worker can claim the plan.
 var ErrNoWorker = errors.New("no live worker can claim this plan")
 
+// ErrMaybeCreated is Create's error when factory gave no answer, so the plan
+// may have been created.
+var ErrMaybeCreated = errors.New("factory gave no answer; the plan may have been created")
+
 // Comment is a comment on the plan as factory keeps it.
 type Comment struct {
 	ID       string

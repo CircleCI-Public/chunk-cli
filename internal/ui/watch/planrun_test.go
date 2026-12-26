@@ -15,6 +15,7 @@ import (
 	"github.com/CircleCI-Public/chunk-cli/internal/chunkd"
 	"github.com/CircleCI-Public/chunk-cli/internal/circleci"
 	"github.com/CircleCI-Public/chunk-cli/internal/testing/fakes"
+	"github.com/CircleCI-Public/chunk-cli/internal/ui/chat"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/flowlist"
 	"github.com/CircleCI-Public/chunk-cli/internal/ui/plan"
 )
@@ -1089,5 +1090,98 @@ func TestQuestionMarkListsEveryKey(t *testing.T) {
 		}
 		assert.Assert(t, m.planOpen)
 		assert.Check(t, !strings.Contains(screen(m), "half page"), "reopened plan shows the key list:\n%s", screen(m))
+	})
+}
+
+// brief delivers a brief the chat drafted, and what the dashboard does with it.
+func brief(t *testing.T, m Model, title, request string) Model {
+	t.Helper()
+	next, cmd := m.Update(chat.BriefMsg{Title: title, Request: request})
+	m = next.(Model)
+	if cmd == nil {
+		return m
+	}
+	return deliverThen(t, m, cmd, 1)
+}
+
+// A brief opens a new plan with its title and request, the keyboard on Title,
+// and the chat shown beside it.
+func TestBriefOpensANewPlanWithTheKeyboardOnTitle(t *testing.T) {
+	f := &fakePlans{newID: "plan-1"}
+	m := chatModel(t, f, &fakeChat{})
+	m = openChat(t, m)
+
+	m = brief(t, m, "One Tab order", "## Problem\nTab jumps around")
+	assert.Assert(t, m.planOpen && m.chatShown, "the plan screen opens beside the chat")
+	assert.Check(t, !m.chatFocused, "the form has the keyboard")
+	assert.Check(t, cmp.Len(m.planWorkspaces, 1))
+	assert.Check(t, cmp.Equal(f.root, "/src/chunk-cli"))
+	out := screen(m)
+	assert.Check(t, cmp.Contains(out, "One Tab order"))
+	assert.Check(t, cmp.Contains(out, "Tab jumps around"))
+	assert.Check(t, cmp.Contains(out, "chat"))
+
+	m = typeInto(m, "!")
+	assert.Check(t, cmp.Contains(screen(m), "One Tab order!"), "typing goes to Title:\n%s", screen(m))
+
+	// Nothing is created until Create plan is pressed.
+	assert.Check(t, cmp.Len(f.created, 0))
+}
+
+// A draft with no text, or only whitespace, is filled; one with text is kept,
+// with a note; one whose plan was created is never reused.
+func TestBriefReusesOnlyAnEmptyUncreatedDraft(t *testing.T) {
+	t.Run("an empty draft is filled", func(t *testing.T) {
+		m := openPlanScreen(t, chatModel(t, &fakePlans{}, &fakeChat{}))
+		m = brief(t, m, "Filled", "the request")
+		assert.Check(t, cmp.Len(m.planWorkspaces, 1))
+		assert.Check(t, cmp.Contains(screen(m), "Filled"))
+		assert.Check(t, cmp.Contains(screen(m), "the request"))
+	})
+
+	t.Run("a whitespace-only draft is filled", func(t *testing.T) {
+		m := openPlanScreen(t, chatModel(t, &fakePlans{}, &fakeChat{}))
+		m = typeInto(m, "  ")
+		m, _ = pressKey(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = typeInto(m, "   ")
+		m = brief(t, m, "Filled", "the request")
+		assert.Check(t, cmp.Len(m.planWorkspaces, 1))
+		assert.Check(t, cmp.Contains(screen(m), "Filled"))
+	})
+
+	t.Run("a draft with text is kept with a note", func(t *testing.T) {
+		m := openPlanScreen(t, chatModel(t, &fakePlans{}, &fakeChat{}))
+		m = typeInto(m, "My own title")
+		m = brief(t, m, "Brief title", "brief request")
+		assert.Check(t, cmp.Len(m.planWorkspaces, 1))
+		out := screen(m)
+		assert.Check(t, cmp.Contains(out, "My own title"))
+		assert.Check(t, !strings.Contains(out, "Brief title") && !strings.Contains(out, "brief request"), out)
+		assert.Check(t, cmp.Contains(out, "Your new plan already has text"))
+	})
+
+	t.Run("a draft kept behind Flows is shown again", func(t *testing.T) {
+		m := openPlanScreen(t, chatModel(t, &fakePlans{}, &fakeChat{}))
+		m = typeInto(m, "My own title")
+		m, back := pressKey(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+		m = deliver(t, m, back)
+		assert.Assert(t, m.flowsOpen)
+		m = brief(t, m, "Brief title", "brief request")
+		assert.Check(t, m.planOpen && !m.flowsOpen)
+		assert.Check(t, cmp.Len(m.planWorkspaces, 1))
+		assert.Check(t, cmp.Contains(screen(m), "My own title"))
+	})
+
+	t.Run("a created plan is never reused", func(t *testing.T) {
+		m := openPlanScreen(t, chatModel(t, &fakePlans{newID: "plan-1"}, &fakeChat{}))
+		m = createPlan(t, m, "Add a flag", "add a flag")
+		created := m.planKey
+		m = brief(t, m, "Brief title", "brief request")
+		assert.Check(t, cmp.Len(m.planWorkspaces, 2))
+		assert.Check(t, m.planKey != created)
+		assert.Check(t, cmp.Equal(m.planWorkspaces[created].store.ID(), "plan-1"))
+		assert.Check(t, cmp.Equal(m.planWorkspaces[created].screen.Title(), "Add a flag"), "the viewed plan is unchanged")
+		assert.Check(t, cmp.Equal(m.planWorkspaces[m.planKey].store.ID(), ""))
+		assert.Check(t, cmp.Contains(screen(m), "Brief title"))
 	})
 }

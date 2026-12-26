@@ -219,19 +219,32 @@ func TestPlanParents(t *testing.T) {
 // an event of a kind the chat has no place for is left out.
 func TestChatUpdate(t *testing.T) {
 	u := chatUpdate(chunkd.SessionLog{
-		LogID: "log-1", Next: 5, Busy: true, Activity: "Reading plan",
+		LogID: "log-1", Next: 6, Busy: true, Activity: "Reading plan",
 		Events: []chunkd.SessionLogEvent{
 			{Seq: 0, Kind: chunkd.SessionLogMessage, Text: "hi"},
 			{Seq: 1, Kind: chunkd.SessionLogActivity, Text: "Read plan"},
 			{Seq: 2, Kind: "later", Text: "unknown"},
 			{Seq: 3, Kind: chunkd.SessionLogReply, Text: "hello"},
 			{Seq: 4, Kind: chunkd.SessionLogProblem, Text: "claude exited"},
+			{Seq: 5, Kind: chunkd.SessionLogReply, Text: "# A brief", Op: "op-1"},
 		},
 	})
 	assert.Check(t, cmp.DeepEqual(u, chat.Update{
-		LogID: "log-1", Next: 5, Busy: true, Activity: "Reading plan",
-		Entries: []chat.Entry{{Message: "hi"}, {Activity: "Read plan"}, {Reply: "hello"}, {Problem: "claude exited"}},
+		LogID: "log-1", Next: 6, Busy: true, Activity: "Reading plan",
+		Entries: []chat.Entry{{Message: "hi"}, {Activity: "Read plan"}, {Reply: "hello"}, {Problem: "claude exited"}, {Reply: "# A brief", Op: "op-1"}},
 	}))
+}
+
+// A 409 to a brief request is said in /plan's words; anything else is left as
+// it is.
+func TestBriefRefusal(t *testing.T) {
+	assert.Check(t, cmp.Equal(briefRefusal(nil), nil))
+	busy := briefRefusal(&chunkd.SessionRefused{Status: 409, Message: "the chat is answering; send again once it is done"})
+	assert.Check(t, cmp.Error(busy, "The chat is answering; type /plan once it is done"))
+	pending := briefRefusal(&chunkd.SessionRefused{Status: 409, Message: "a plan brief is being drafted; send again once it is done"})
+	assert.Check(t, cmp.Error(pending, "A plan brief is being drafted; type /plan once it is done"))
+	other := &chunkd.SessionRefused{Status: 503, Message: "no credential"}
+	assert.Check(t, cmp.Equal(briefRefusal(other), error(other)))
 }
 
 // An existing plan opens with only the API: no checkout of its repo is looked
