@@ -220,6 +220,99 @@ func TestChatStartFailureIsAProblem(t *testing.T) {
 	}
 }
 
+func TestChatBriefStartFailureIsAProblem(t *testing.T) {
+	t.Setenv(config.EnvXDGDataHome, t.TempDir())
+	root, err := filepath.EvalSymlinks(initRepo(t))
+	assert.NilError(t, err)
+	f := newChatFakes()
+	f.setErrs(factory.ErrNoClaude, nil)
+	startTestDaemonWithPlans(t, f.config())
+
+	_, err = chunkd.DraftChatBrief(chunkd.ChatBriefRequest{Root: root})
+	assert.NilError(t, err, "a start failure still answers 200")
+	log, err := chunkd.FetchChat(root, 0)
+	assert.NilError(t, err)
+	assert.Assert(t, cmp.Len(log.Events, 2))
+	assert.Check(t, cmp.Equal(log.Events[1].Kind, chunkd.SessionLogProblem))
+	assert.Check(t, cmp.Contains(log.Events[1].Text, "claude.com/claude-code"))
+
+	f.setErrs(nil, nil)
+	_, err = chunkd.SendChat(chunkd.ChatMessage{Root: root, Text: "again"})
+	assert.NilError(t, err, "the failed brief is not pending")
+}
+
+func TestChatBriefRoute(t *testing.T) {
+	t.Setenv(config.EnvXDGDataHome, t.TempDir())
+	root, err := filepath.EvalSymlinks(initRepo(t))
+	assert.NilError(t, err)
+	f := newChatFakes()
+	startTestDaemonWithPlans(t, f.config())
+
+	refusedWith := func(err error) int {
+		t.Helper()
+		var sr *chunkd.SessionRefused
+		assert.Assert(t, errors.As(err, &sr), "%v", err)
+		return sr.Status
+	}
+
+	_, err = chunkd.SendChat(chunkd.ChatMessage{Root: root, Text: "let's talk"})
+	assert.NilError(t, err)
+	// Mid-turn: the first message has not been answered.
+	_, err = chunkd.DraftChatBrief(chunkd.ChatBriefRequest{Root: root})
+	assert.Check(t, cmp.Equal(refusedWith(err), http.StatusConflict))
+	waitUntil(t, "the session", func() bool { return f.sessions() == 1 })
+	f.session(0).reply("sure")
+	waitUntil(t, "the reply", func() bool {
+		l, err := chunkd.FetchChat(root, -1)
+		return err == nil && !l.Busy
+	})
+
+	b, err := chunkd.DraftChatBrief(chunkd.ChatBriefRequest{Root: root, Context: "[flows]\nx"})
+	assert.NilError(t, err)
+	assert.Check(t, b.Op != "")
+	assert.Check(t, b.Log.Busy)
+	planLog, err := chunkd.FetchChat(root, b.Log.Next-1)
+	assert.NilError(t, err)
+	assert.Assert(t, len(planLog.Events) > 0)
+	assert.Check(t, cmp.DeepEqual(planLog.Events[0], chunkd.SessionLogEvent{Seq: b.Log.Next - 1, Kind: chunkd.SessionLogMessage, Text: "/plan"}))
+	assert.Check(t, cmp.DeepEqual(f.session(0).messages(), []string{"[flows]\nx\n\n" + factory.ChatBriefInstruction}))
+
+	_, err = chunkd.DraftChatBrief(chunkd.ChatBriefRequest{Root: root})
+	assert.Check(t, cmp.Equal(refusedWith(err), http.StatusConflict))
+	_, err = chunkd.SendChat(chunkd.ChatMessage{Root: root, Text: "hi"})
+	assert.Check(t, cmp.Equal(refusedWith(err), http.StatusConflict))
+	assert.Check(t, cmp.DeepEqual(f.session(0).messages(), []string{"[flows]\nx\n\n" + factory.ChatBriefInstruction}))
+
+	f.session(0).reply("# Title")
+	waitUntil(t, "the brief reply", func() bool {
+		l, err := chunkd.FetchChat(root, -1)
+		return err == nil && !l.Busy
+	})
+	log, err := chunkd.FetchChat(root, 0)
+	assert.NilError(t, err)
+	last := log.Events[len(log.Events)-1]
+	assert.Check(t, cmp.DeepEqual(last, chunkd.SessionLogEvent{Seq: last.Seq, Kind: chunkd.SessionLogReply, Text: "# Title", Op: b.Op}))
+
+	_, err = chunkd.SendChat(chunkd.ChatMessage{Root: root, Text: "thanks"})
+	assert.NilError(t, err)
+}
+
+func TestChatBriefStartsASession(t *testing.T) {
+	f := newChatFakes()
+	cs := newTestChats(t, f)
+	c := cs.get(chatTestRoot)
+	assert.Equal(t, f.sessions(), 0)
+
+	b, err := c.brief(chunkd.ChatBriefRequest{Root: chatTestRoot, Context: "[plan] p1 t"})
+	assert.NilError(t, err)
+	assert.Check(t, b.Op != "")
+	assert.Check(t, b.Log.Busy)
+	cfgs := f.configs()
+	assert.Assert(t, cmp.Len(cfgs, 1))
+	assert.Check(t, cmp.Equal(cfgs[0].Mode, factory.ModeChat))
+	assert.Check(t, cmp.Equal(f.first(0), "[plan] p1 t\n\n"+factory.ChatBriefInstruction))
+}
+
 func TestChatStopsWhenIdleAndResumes(t *testing.T) {
 	f := newChatFakes()
 	inChatBubble(t, f, func(t *testing.T, c *chat) {

@@ -576,6 +576,41 @@ func (m Model) WithBranch(branch string) Model {
 	return m
 }
 
+// WithTitleDraft returns a copy of m whose Title input holds title, for a new
+// plan a brief starts.
+func (m Model) WithTitleDraft(title string) Model {
+	m.titleInput.SetValue(strings.TrimSpace(title))
+	return m
+}
+
+// Drafting is whether m is a new plan not yet created whose title and request
+// are both empty (or only whitespace), so a brief may fill them.
+func (m Model) Drafting() bool {
+	return !m.created && !m.creating &&
+		strings.TrimSpace(m.titleInput.Value()) == "" && strings.TrimSpace(m.input.Value()) == ""
+}
+
+// Created is whether the plan exists in factory.
+func (m Model) Created() bool { return m.created }
+
+// WithNote returns a copy of m that says note in its status bar.
+func (m Model) WithNote(note string) Model {
+	m.status = note
+	return m
+}
+
+// WithDraft returns a copy of m with its title and request inputs set, and the
+// keyboard on Title. It changes nothing once the plan is created or being
+// created.
+func (m Model) WithDraft(title, request string) (Model, tea.Cmd) {
+	if m.created || m.creating {
+		return m, nil
+	}
+	m = m.WithTitleDraft(title)
+	m.input.SetValue(strings.TrimSpace(request))
+	return m, m.focusField(fieldTitle)
+}
+
 // WithBack returns a copy of m for a host that keeps the screen when it is
 // closed and can open it again as it was: esc, when there is nothing for it
 // to stop or cancel, and ctrl+c close it without asking or stopping Claude.
@@ -822,7 +857,11 @@ func (m *Model) addMessage(msg message) {
 func (m Model) applyCreated(msg createdMsg) (Model, tea.Cmd) {
 	m.creating = false
 	if msg.err != nil {
-		m.addMessage(message{text: "Could not create the plan: " + msg.err.Error(), failed: true})
+		text := "Could not create the plan: " + msg.err.Error()
+		if errors.Is(msg.err, ErrMaybeCreated) {
+			text += "\nIt may have been created: check Flows before creating it again."
+		}
+		m.addMessage(message{text: text, failed: true})
 		m.renderPlan()
 		m.renderLeft()
 		return m, nil

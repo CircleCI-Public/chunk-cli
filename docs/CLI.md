@@ -651,14 +651,28 @@ chunk
   stops no planning or build: both run on the worker, and `S` is how to stop
   one.
 - **`ctrl+o` shows a chat sidebar** on the right of any screen of `ui`, which
-  stays usable beside it: a Claude Code session that answers questions about your plans and flows, from the plans, the code,
-  Sourcegraph, git history and the factory daemon. It is told where it was
+  stays usable beside it: a Claude Code session that helps explore a potential
+  change and answers questions about your plans and flows. It reads local docs and code, the plans,
+  Sourcegraph, git history and the factory daemon, explains, asks focused
+  questions and takes corrections. It may search the web for external examples,
+  and cannot fetch pages: fetching is denied even when your own Claude settings
+  allow it. It is told where it was
   opened: on a plan's screen, the plan and its status strip; on Flows, the open
   flows. Asked to, it acts on a flow with factory's own commands, without
   asking first: `factory daemon repair` and `release`, and factory's
   `task_request`, `plan_block` and `plan_resolve`. It runs nothing else that
-  changes anything: it does not plan, claim, edit plan text or add comments;
-  for those it says what to comment or which key to press. `esc` gives the
+  changes anything: discussion alone never creates a plan, and it never
+  creates, edits or approves plans, claims or adds comments;
+  for those it says what to comment or which key to press.
+  **`/plan` turns the discussion into a plan brief.** Typing exactly `/plan`
+  (surrounding spaces are trimmed; `/plan foo` and `/PLAN` are ordinary
+  messages) asks the chat for a brief of the discussion, which opens prefilled
+  in the New plan screen with the keyboard on Title. `/plan` is refused while
+  the chat is answering or a brief is being drafted. Edit the brief, then
+  Create plan: the default worker claims the plan, and `R` retries a failed
+  claim. Creating a plan does not approve its design or implementation. `esc`
+  on that screen goes back and keeps the draft; nothing is created until Create
+  plan. `esc` gives the
   keyboard back to the control on the screen that had it, and the screen, which
   keeps showing, reads the conversation; `ctrl+o` gives it back to the chat;
   `ctrl+o` in the chat hides it, and the screen gets its width back. Below 100

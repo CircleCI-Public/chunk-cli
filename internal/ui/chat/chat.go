@@ -32,10 +32,42 @@ const pollInterval = 200 * time.Millisecond
 // unreachable is the note under the conversation while the last poll failed.
 const unreachable = "can't reach the chunk daemon"
 
-// Entry is one thing in the conversation, as the chat shows it. Exactly one
-// field is set.
+// Entry is one thing in the conversation, as the chat shows it. Exactly one of
+// Message, Activity, Reply and Problem is set; Op is set only beside Reply,
+// naming the brief request it answers.
 type Entry struct {
 	Message, Activity, Reply, Problem string
+	Op                                string
+}
+
+// maxBrief is the most bytes a brief may have.
+const maxBrief = 32 << 10
+
+// planCommand is what typed alone, as the whole input, asks for a plan brief.
+const planCommand = "/plan"
+
+const (
+	briefNone  = "No plan brief came back; type /plan to try again"
+	briefLost  = "The plan brief was lost; type /plan again"
+	briefLabel = "Drafting a plan brief…"
+)
+
+// BriefMsg is a brief this window asked for, parsed from its reply: Title from
+// a "# " first line, Request the rest.
+type BriefMsg struct{ Title, Request string }
+
+// parseBrief reads a brief reply: ok is false for one that is empty or longer
+// than maxBrief. A first line of "# title" is the Title and the rest the
+// Request; without one the whole brief is the Request.
+func parseBrief(text string) (BriefMsg, bool) {
+	if strings.TrimSpace(text) == "" || len(text) > maxBrief {
+		return BriefMsg{}, false
+	}
+	first, rest, _ := strings.Cut(text, "\n")
+	if title, ok := strings.CutPrefix(strings.TrimSuffix(first, "\r"), "# "); ok && strings.TrimSpace(title) != "" {
+		return BriefMsg{Title: strings.TrimSpace(title), Request: strings.TrimSpace(rest)}, true
+	}
+	return BriefMsg{Request: strings.TrimSpace(text)}, true
 }
 
 // Update is what a poll read: the entries from the cursor asked for, as a
@@ -68,6 +100,13 @@ type sentMsg struct {
 	err  error
 }
 
+// briefedMsg is the result of asking for a brief: op names the reply that
+// will hold it.
+type briefedMsg struct {
+	text, op string
+	err      error
+}
+
 // spinMsg is a tick of the chat's spinner while chain seq is current.
 type spinMsg struct {
 	seq  int
@@ -83,7 +122,7 @@ type noteMsg struct{ seq int }
 // IsMsg is whether msg is one of the chat's own, for a host to route to it.
 func IsMsg(msg tea.Msg) bool {
 	switch msg.(type) {
-	case tickMsg, polledMsg, sentMsg, spinMsg, noteMsg:
+	case tickMsg, polledMsg, sentMsg, briefedMsg, spinMsg, noteMsg:
 		return true
 	}
 	return false
@@ -102,7 +141,9 @@ type entry struct {
 type Model struct {
 	ctx  context.Context
 	send func(ctx context.Context, text, context string) error
-	poll func(ctx context.Context, after int) (Update, error)
+	// brief asks for a plan brief; nil when the host has none.
+	brief func(ctx context.Context, context string) (op string, err error)
+	poll  func(ctx context.Context, after int) (Update, error)
 	// reason is why the chat is not available, "" when it is.
 	reason string
 
@@ -119,6 +160,11 @@ type Model struct {
 	// sending is how many of the chat's own sends wait on the daemon.
 	sending int
 	sendErr string
+	// briefing is how many brief requests wait on the daemon.
+	briefing int
+	// waitOp is the brief this window asked for and has not yet read, and
+	// waitLog the conversation it was asked in, "" until a poll names it.
+	waitOp, waitLog string
 	// pollFailed is whether the last poll failed.
 	pollFailed bool
 	// seq is the current poll chain's; a result or tick of another is
@@ -185,6 +231,17 @@ func New(ctx context.Context, send func(ctx context.Context, text, context strin
 func Unavailable(reason string) Model {
 	m := New(context.Background(), nil, nil)
 	m.reason = reason
+	return m
+}
+
+// WithBrief lets typing /plan ask brief for a plan brief of the conversation,
+// with the place's context. The brief callback returns the op that tags the
+// reply holding the brief.
+func (m Model) WithBrief(brief func(ctx context.Context, context string) (op string, err error)) Model {
+	m.brief = brief
+	if brief != nil {
+		m.input.Placeholder = "Ask about your plans, or type /plan for a plan brief…"
+	}
 	return m
 }
 
@@ -322,16 +379,21 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	case sentMsg:
 		m.sending--
 		if msg.err != nil {
-			m.sendErr = msg.err.Error()
-			// The text goes back in the input, before anything typed since.
-			text := msg.text
-			if v := m.input.Value(); v != "" {
-				text += "\n" + v
-			}
-			m.input.SetValue(text)
+			m.restore(msg.text, msg.err)
 		}
 		m.render()
 		return m, nil
+	case briefedMsg:
+		m.briefing--
+		if msg.err != nil {
+			m.restore(msg.text, msg.err)
+			m.render()
+			return m, nil
+		}
+		m.waitOp, m.waitLog = msg.op, m.logID
+		cmd := m.checkBrief()
+		m.render()
+		return m, cmd
 	case spinMsg:
 		if msg.seq != m.seq {
 			return m, nil
@@ -403,6 +465,49 @@ func (m Model) Update(msg tea.Msg) (Model, tea.Cmd) {
 	return m, nil
 }
 
+// restore puts text back in the input, before anything typed since, and says
+// why it was not sent.
+func (m *Model) restore(text string, err error) {
+	m.sendErr = err.Error()
+	if v := m.input.Value(); v != "" {
+		text += "\n" + v
+	}
+	m.input.SetValue(text)
+}
+
+// checkBrief looks in the conversation for the brief this window waits on:
+// its tagged reply opens the screen, and a problem after the request ends the
+// wait. Both clear the wait, so a re-read of the log opens nothing twice.
+func (m *Model) checkBrief() tea.Cmd {
+	if m.waitOp == "" {
+		return nil
+	}
+	lastPlan := -1
+	for i, e := range m.entries {
+		if e.Reply != "" && e.Op == m.waitOp {
+			m.waitOp, m.waitLog = "", ""
+			brief, ok := parseBrief(e.Reply)
+			if !ok {
+				m.sendErr = briefNone
+				return nil
+			}
+			return func() tea.Msg { return brief }
+		}
+		if e.Message == planCommand {
+			lastPlan = i
+		}
+	}
+	// A problem counts only after the request's own "/plan" in the log.
+	for i := lastPlan + 1; lastPlan >= 0 && i < len(m.entries); i++ {
+		if m.entries[i].Problem != "" {
+			m.waitOp, m.waitLog = "", ""
+			m.sendErr = briefNone
+			return nil
+		}
+	}
+	return nil
+}
+
 func (m Model) polled(msg polledMsg) (Model, tea.Cmd) {
 	if msg.seq != m.seq {
 		return m, nil
@@ -414,6 +519,16 @@ func (m Model) polled(msg polledMsg) (Model, tea.Cmd) {
 		return m, next
 	}
 	u := msg.update
+	if m.waitOp != "" {
+		switch {
+		case m.waitLog == "":
+			m.waitLog = u.LogID
+		case u.LogID != m.waitLog:
+			// The daemon restarted, and took the request with it.
+			m.waitOp, m.waitLog = "", ""
+			m.sendErr = briefLost
+		}
+	}
 	switch {
 	case msg.after == 0:
 		// A read from 0 is the whole conversation the daemon keeps.
@@ -431,8 +546,9 @@ func (m Model) polled(msg polledMsg) (Model, tea.Cmd) {
 	m.logID, m.next = u.LogID, u.Next
 	m.busy, m.activity = u.Busy, u.Activity
 	m.pollFailed = false
+	found := m.checkBrief()
 	m.render()
-	return m, next
+	return m, tea.Batch(next, found)
 }
 
 func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
@@ -453,10 +569,19 @@ func (m Model) key(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			return m, nil
 		}
 		m.input.Reset()
-		m.sending++
 		m.sendErr = ""
-		m.render()
 		ctx, send, context := m.ctx, m.send, m.context
+		if text == planCommand && m.brief != nil {
+			m.briefing++
+			m.render()
+			brief := m.brief
+			return m, func() tea.Msg {
+				op, err := brief(ctx, context)
+				return briefedMsg{text: text, op: op, err: err}
+			}
+		}
+		m.sending++
+		m.render()
 		return m, func() tea.Msg { return sentMsg{text: text, err: send(ctx, text, context)} }
 	case "pgup", "pgdown":
 		var cmd tea.Cmd
@@ -522,6 +647,9 @@ func (m Model) bubble(text string, w int) string {
 func (m Model) status() string {
 	if m.note != "" {
 		return theme.New(m.dark).Dim.Render(ansi.Truncate(m.note, max(m.width-2*padX, 1), "…"))
+	}
+	if m.briefing > 0 || m.waitOp != "" {
+		return theme.New(m.dark).Running.Render(ansi.Truncate(m.spin.View()+briefLabel, max(m.width-2*padX, 1), "…"))
 	}
 	if !m.busy && m.sending == 0 {
 		return ""

@@ -7523,3 +7523,64 @@ func TestScreenDrawsOnlyTheANSIPalette(t *testing.T) {
 		assert.Check(t, paintsBackground(raw), "dark=%v: no block keeps a ground of its own", dark)
 	}
 }
+
+// A create factory gave no answer to says the plan may exist; one it answered
+// with a status, or refused the token for, says nothing of the kind. The form
+// is kept either way.
+func TestCreateFailureHintsAtFlowsOnlyWithoutAnAnswer(t *testing.T) {
+	t.Parallel()
+	const hint = "check Flows before creating it again"
+	for _, tc := range []struct {
+		name string
+		err  error
+		hint bool
+	}{
+		{
+			name: "no answer",
+			err:  fmt.Errorf("create the plan in factory: %w: timeout", ErrMaybeCreated),
+			hint: true,
+		},
+		{
+			name: "401",
+			err:  errors.New("create the plan in factory: not authorized"),
+		},
+		{
+			name: "500",
+			err:  errors.New("create the plan in factory: 500 Internal Server Error"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			store := newFakeStore()
+			store.CreateErr = tc.err
+			m := New(context.Background(), store, "ask")
+			m = drive(t, m, tea.WindowSizeMsg{Width: 140, Height: 40})
+			m = initialised(t, m)
+			m = startPlan(t, m, "Title")
+			view := ansi.Strip(m.Content())
+			assert.Check(t, cmp.Contains(view, "Could not create the plan:"))
+			last := m.messages[len(m.messages)-1]
+			assert.Check(t, last.failed)
+			assert.Check(t, strings.Contains(last.text, hint) == tc.hint, "hint=%v in %q", tc.hint, last.text)
+			assert.Check(t, cmp.Equal(m.titleInput.Value(), "Title"))
+			assert.Check(t, cmp.Equal(m.input.Value(), "ask"))
+			assert.Check(t, !m.created && !m.creating)
+		})
+	}
+}
+
+// A brief fills the title and request of a new plan that has none, and gives
+// the keyboard to Title; a draft with text is left alone.
+func TestWithDraft(t *testing.T) {
+	t.Parallel()
+	m := New(context.Background(), newFakeStore(), "")
+	assert.Check(t, m.Drafting())
+	m, _ = m.WithDraft("  A title ", "\nthe request\n")
+	assert.Check(t, cmp.Equal(m.titleInput.Value(), "A title"))
+	assert.Check(t, cmp.Equal(m.input.Value(), "the request"))
+	assert.Check(t, !m.Drafting())
+	assert.Check(t, m.titleInput.Focused())
+
+	fromTitle := New(context.Background(), newFakeStore(), "").WithTitleDraft("T")
+	assert.Check(t, cmp.Equal(fromTitle.titleInput.Value(), "T"))
+}

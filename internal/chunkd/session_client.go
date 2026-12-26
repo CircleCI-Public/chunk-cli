@@ -97,6 +97,19 @@ func SendChat(msg ChatMessage) (SessionLog, error) {
 	return log, err
 }
 
+// DraftChatBrief asks root's chat for a plan brief of its discussion, starting
+// or resuming its session. The daemon refuses with a 409 SessionRefused when
+// the chat is answering or a brief is already being drafted.
+func DraftChatBrief(req ChatBriefRequest) (ChatBrief, error) {
+	client, err := longDaemonClient()
+	if err != nil {
+		return ChatBrief{}, err
+	}
+	var out ChatBrief
+	err = sessionCallWith(client, http.MethodPost, "/chat/brief", req, &out)
+	return out, err
+}
+
 // FetchChat is root's chat's log from cursor after, the Next
 // of an earlier read; after < 0 reads only where it ends.
 func FetchChat(root string, after int) (SessionLog, error) {

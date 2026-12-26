@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -95,6 +96,8 @@ func step(t *testing.T, m Model, cmd tea.Cmd) (Model, tea.Cmd) {
 	apply = func(msg tea.Msg) {
 		switch msg := msg.(type) {
 		case nil, spinMsg:
+		case BriefMsg:
+			briefs = append(briefs, msg)
 		case tea.BatchMsg:
 			for _, c := range msg {
 				if c != nil {
@@ -118,6 +121,9 @@ func open(t *testing.T, m Model) (Model, tea.Cmd) {
 	m, cmd := m.Open()
 	return step(t, m, cmd)
 }
+
+// briefs are the BriefMsgs step has seen, for a test to read and reset.
+var briefs []BriefMsg
 
 // round drives the chat from a poll's result through its next poll.
 func round(t *testing.T, m Model, cmd tea.Cmd) (Model, tea.Cmd) {
@@ -857,4 +863,259 @@ func TestSetZoomCancelsADrag(t *testing.T) {
 	assert.Check(t, !m.drag.Held())
 	assert.Check(t, m.drag.Empty())
 	assert.Check(t, cmp.Equal(m.note, ""))
+}
+
+func TestChatBriefParse(t *testing.T) {
+	big := strings.Repeat("a", maxBrief)
+	for _, tc := range []struct {
+		name  string
+		reply string
+		want  BriefMsg
+		ok    bool
+	}{
+		{
+			name:  "title and rest",
+			reply: "# One Tab order\n\n## Problem\nbody",
+			want:  BriefMsg{Title: "One Tab order", Request: "## Problem\nbody"},
+			ok:    true,
+		},
+		{
+			name:  "exactly 32 KiB opens",
+			reply: big,
+			want:  BriefMsg{Request: big},
+			ok:    true,
+		},
+		{
+			name:  "32 KiB plus one is a problem",
+			reply: big + "a",
+		},
+		{
+			name:  "whitespace only is a problem",
+			reply: " \n\t\n",
+		},
+		{
+			name: "empty is a problem",
+		},
+		{
+			name:  "no space after #",
+			reply: "#title\nbody",
+			want:  BriefMsg{Request: "#title\nbody"},
+			ok:    true,
+		},
+		{
+			name:  "## title",
+			reply: "## title\nbody",
+			want:  BriefMsg{Request: "## title\nbody"},
+			ok:    true,
+		},
+		{
+			name:  "leading blank line",
+			reply: "\n# title\nbody",
+			want:  BriefMsg{Request: "# title\nbody"},
+			ok:    true,
+		},
+		{
+			name:  "# alone",
+			reply: "# \nbody",
+			want:  BriefMsg{Request: "# \nbody"},
+			ok:    true,
+		},
+		{
+			name:  "title only",
+			reply: "# Just a title",
+			want:  BriefMsg{Title: "Just a title"},
+			ok:    true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := parseBrief(tc.reply)
+			assert.Check(t, cmp.Equal(ok, tc.ok))
+			assert.Check(t, cmp.Equal(got, tc.want))
+		})
+	}
+}
+
+// briefer is the chat's brief request: it records the context it was asked
+// with and answers with op, or err.
+type briefer struct {
+	mu   sync.Mutex
+	op   string
+	err  error
+	ctxs []string
+}
+
+func (b *briefer) brief(_ context.Context, ctx string) (string, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ctxs = append(b.ctxs, ctx)
+	return b.op, b.err
+}
+
+func (b *briefer) asked() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.ctxs)
+}
+
+func TestChatSlashPlanOnlyExact(t *testing.T) {
+	for _, tc := range []struct {
+		typed string
+		brief bool
+	}{
+		{
+			typed: " /plan ",
+			brief: true,
+		},
+		{
+			typed: "/plan",
+			brief: true,
+		},
+		{
+			typed: "/plan foo",
+		},
+		{
+			typed: "/PLAN",
+		},
+	} {
+		t.Run(tc.typed, func(t *testing.T) {
+			briefs = nil
+			f := &fake{}
+			b := &briefer{op: "op-1"}
+			m, _ := open(t, newChat(f).WithBrief(b.brief).WithPlace("p", "[plan] p1 t"))
+			m = typed(m, tc.typed)
+			m, cmd := enter(m)
+			assert.Equal(t, m.input.Value(), "")
+			if tc.brief {
+				assert.Check(t, cmp.Contains(content(m), "Drafting a plan brief…"))
+			}
+			m, _ = step(t, m, cmd)
+			if tc.brief {
+				assert.DeepEqual(t, b.asked(), []string{"[plan] p1 t"})
+				assert.Check(t, cmp.Len(f.sent, 0))
+				assert.Check(t, cmp.Contains(content(m), "Drafting a plan brief…"), "the wait for the reply shows")
+				return
+			}
+			assert.Check(t, cmp.Len(b.asked(), 0))
+			assert.DeepEqual(t, f.sent, [][2]string{{strings.TrimSpace(tc.typed), "[plan] p1 t"}})
+		})
+	}
+
+	t.Run("a refusal puts /plan back", func(t *testing.T) {
+		f := &fake{}
+		b := &briefer{err: errors.New("The chat is answering; type /plan once it is done")}
+		m, _ := open(t, newChat(f).WithBrief(b.brief))
+		m = typed(m, "/plan")
+		m, cmd := enter(m)
+		m, _ = step(t, m, cmd)
+		assert.Check(t, cmp.Contains(content(m), "The chat is answering; type /plan once it is done"))
+		assert.Check(t, cmp.Equal(m.input.Value(), "/plan"))
+		assert.Check(t, !strings.Contains(content(m), "Drafting a plan brief…"))
+	})
+
+	t.Run("without a brief it is an ordinary message", func(t *testing.T) {
+		f := &fake{}
+		m, _ := open(t, newChat(f))
+		m = typed(m, "/plan")
+		m, cmd := enter(m)
+		_, _ = step(t, m, cmd)
+		assert.DeepEqual(t, f.sent, [][2]string{{"/plan", ""}})
+	})
+
+	t.Run("the placeholder mentions /plan", func(t *testing.T) {
+		m := newChat(&fake{}).WithBrief((&briefer{}).brief)
+		assert.Check(t, cmp.Contains(m.input.Placeholder, "/plan"))
+	})
+}
+
+// ask types /plan and drives the request, leaving the chat waiting on op.
+func ask(t *testing.T, f *fake, op string) Model {
+	t.Helper()
+	briefs = nil
+	f.queued(result{u: Update{LogID: "a", Next: 1, Entries: []Entry{{Message: "hello"}}}})
+	b := &briefer{op: op}
+	m, _ := open(t, newChat(f).WithBrief(b.brief))
+	m = typed(m, "/plan")
+	m, cmd := enter(m)
+	m, _ = step(t, m, cmd)
+	return m
+}
+
+func TestChatBriefAfterReopenOpensOnce(t *testing.T) {
+	reply := Entry{Reply: "# A title\n\nthe request", Op: "op-1"}
+	planned := []Entry{{Message: "/plan"}, reply}
+
+	t.Run("the reply arrives after a reopen", func(t *testing.T) {
+		f := &fake{}
+		m := ask(t, f, "op-1")
+		m = m.Close()
+		f.queued(result{u: Update{LogID: "a", Next: 3, Entries: append([]Entry{{Message: "hello"}}, planned...)}})
+		m, cmd := open(t, m)
+		m, _ = step(t, m, cmd)
+		assert.DeepEqual(t, briefs, []BriefMsg{{Title: "A title", Request: "the request"}})
+		assert.Check(t, cmp.Contains(content(m), "the request"))
+
+		// Read again from 0, it opens nothing more.
+		m = m.Close()
+		f.queued(result{u: Update{LogID: "a", Next: 3, Entries: append([]Entry{{Message: "hello"}}, planned...)}})
+		m, cmd = open(t, m)
+		_, _ = step(t, m, cmd)
+		assert.Check(t, cmp.Len(briefs, 1))
+	})
+
+	t.Run("a new log ID loses the brief", func(t *testing.T) {
+		f := &fake{}
+		m := ask(t, f, "op-1")
+		f.queued(result{u: Update{LogID: "b", Next: 3, Entries: planned}})
+		m, cmd := round(t, m, m.pollFrom(1))
+		m, _ = step(t, m, cmd)
+		assert.Check(t, cmp.Contains(content(m), "The plan brief was lost; type /plan again"))
+		assert.Check(t, cmp.Len(briefs, 0))
+		assert.Check(t, !strings.Contains(content(m), "Drafting a plan brief…"))
+	})
+
+	t.Run("another window's brief is only a reply", func(t *testing.T) {
+		f := &fake{}
+		m := ask(t, f, "op-1")
+		f.queued(result{u: Update{LogID: "a", Next: 3, Entries: []Entry{{Message: "/plan"}, {Reply: "# Theirs\n\nother", Op: "op-2"}}}})
+		m, cmd := round(t, m, m.pollFrom(1))
+		m, _ = step(t, m, cmd)
+		assert.Check(t, cmp.Len(briefs, 0))
+		assert.Check(t, cmp.Contains(content(m), "other"))
+	})
+
+	t.Run("a problem instead of the reply ends the wait", func(t *testing.T) {
+		f := &fake{}
+		m := ask(t, f, "op-1")
+		f.queued(result{u: Update{LogID: "a", Next: 3, Entries: []Entry{{Message: "/plan"}, {Problem: "claude exited"}}}})
+		m, cmd := round(t, m, m.pollFrom(1))
+		m, _ = step(t, m, cmd)
+		assert.Check(t, cmp.Contains(content(m), "No plan brief came back; type /plan to try again"))
+		assert.Check(t, cmp.Len(briefs, 0))
+		assert.Check(t, !strings.Contains(content(m), "Drafting a plan brief…"))
+
+		// A tagged reply after that opens nothing.
+		f.queued(result{u: Update{LogID: "a", Next: 4, Entries: []Entry{reply}}})
+		m, cmd = round(t, m, m.pollFrom(3))
+		_, _ = step(t, m, cmd)
+		assert.Check(t, cmp.Len(briefs, 0))
+	})
+
+	t.Run("an old problem before the request is not its failure", func(t *testing.T) {
+		f := &fake{}
+		m := ask(t, f, "op-1")
+		f.queued(result{u: Update{LogID: "a", Next: 3, Entries: []Entry{{Problem: "an old one"}, {Message: "/plan"}}}})
+		m, cmd := round(t, m, m.pollFrom(1))
+		m, _ = step(t, m, cmd)
+		assert.Check(t, cmp.Contains(content(m), "Drafting a plan brief…"))
+	})
+
+	t.Run("an empty reply is a problem", func(t *testing.T) {
+		f := &fake{}
+		m := ask(t, f, "op-1")
+		f.queued(result{u: Update{LogID: "a", Next: 3, Entries: []Entry{{Message: "/plan"}, {Reply: " \n", Op: "op-1"}}}})
+		m, cmd := round(t, m, m.pollFrom(1))
+		m, _ = step(t, m, cmd)
+		assert.Check(t, cmp.Contains(content(m), "No plan brief came back; type /plan to try again"))
+		assert.Check(t, cmp.Len(briefs, 0))
+	})
 }

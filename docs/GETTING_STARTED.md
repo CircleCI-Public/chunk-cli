@@ -393,10 +393,18 @@ then press `R`.
 `ctrl+o` opens a chat on the right of any screen, which you can ask about your
 plans and flows. `tab` from the screen's last control goes to the chat, and `tab` in the chat goes back to the screen's first control (`shift+tab`, its last).
 `esc` goes back to the control you were on, and `ctrl+o` goes
-back to the chat, or hides it from there. Ask it to, and it gets a stuck flow
-going with factory's own commands:
-it repairs a plan, frees a dead session's claim, changes blockers or resolves
-comments. It does nothing else to your plans.
+back to the chat, or hides it from there. Use it to explore a change before
+planning: it reads local docs and code, explains, asks focused questions and
+takes corrections. It may search the web for external examples but cannot fetch
+pages. Discussion alone never creates a plan. Ask it to, and it gets a stuck
+flow going with factory's own commands: it repairs a plan, frees a dead
+session's claim, changes blockers or resolves comments. It never creates, edits
+or approves plans.
+
+When the discussion is ready, type `/plan` (exactly that) in the chat. It
+turns the discussion into a brief and opens the New plan screen prefilled with
+it. Edit it, then choose Create plan; creating a plan does not approve it.
+docs/CLI.md has the details.
 
 `watch` requires a TTY — it will not run in a non-interactive shell (CI,
 pipes). It works with the chunk daemon on this machine, and refuses to start

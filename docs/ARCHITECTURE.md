@@ -413,6 +413,10 @@ POST /chat                 {root, text, context?} → 200 SessionLog, once the s
                            resuming its session (400 no text, or a root that is not an
                            absolute path to a git repository's top level; 503 while the
                            daemon shuts down)
+POST /chat/brief           {root, context?} → {op, log}: ask root's chat for a plan
+                           brief of its discussion, logging "/plan" (409 while a turn
+                           is running or a brief is pending; the reply that answers
+                           it carries the returned `op`)
 GET  /chat?root=&after=N → SessionLog: the conversation from cursor N; without
                            after, no events
 GET  /snapshot             → each project carries its commands and sidecars; the top level
@@ -423,6 +427,12 @@ GET  /snapshot             → each project carries its commands and sidecars; t
 in `factory.ModeChat`, in the repository's root, that answers questions about
 its factory plans and, when asked, acts on their flows with factory's own
 commands: what `chatTools` allows, and never what `chatDeniedTools` denies. It
+can search the web (WebSearch) and cannot fetch pages: WebFetch is denied even
+when the developer's own Claude settings allow it. It helps explore a change,
+and never creates, edits or approves plans; `POST /chat/brief` has it write a
+brief of the discussion (`factory.ChatBriefInstruction`), which the UI opens in
+the New plan screen for the developer to review and create. While a brief is
+pending, `POST /chat` answers 409 too. It
 starts on the repository's first message, resuming the session recorded in
 `factory.OpenChatSession(root)`. Its conversation is the session runner's log,
 including the developer's messages (`message` events, without the context sent

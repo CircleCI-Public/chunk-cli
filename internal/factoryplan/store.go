@@ -63,6 +63,12 @@ func (s *Store) ID() string {
 func (s *Store) Create(ctx context.Context, title, request, factoryID string) error {
 	p, err := s.api.CreatePlan(ctx, title, skeleton(title, request), factoryID, repos(s.repo)...)
 	if err != nil {
+		// A refusal factory answered with, or a rejected token, left no plan.
+		// With no answer (a timeout, a lost connection) it may have made one.
+		var se *circleci.StatusError
+		if !errors.As(err, &se) && !errors.Is(err, circleci.ErrNotAuthorized) {
+			err = fmt.Errorf("%w: %w", ErrMaybeCreated, err)
+		}
 		return fmt.Errorf("create the plan in factory: %w", err)
 	}
 	s.mu.Lock()
@@ -98,6 +104,10 @@ var errNotCreated = errors.New("the plan has not been created in factory yet")
 
 // ErrNoWorker is Claim's error when no live worker can claim the plan.
 var ErrNoWorker = plan.ErrNoWorker
+
+// ErrMaybeCreated is Create's error when factory gave no answer, so the plan
+// may have been created.
+var ErrMaybeCreated = plan.ErrMaybeCreated
 
 // Claim has the default worker claim the plan, and returns its hostname. The
 // default worker is defaultWorker's pick of the live workers that can claim

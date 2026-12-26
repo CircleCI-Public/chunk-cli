@@ -35,6 +35,8 @@ type planReadyMsg struct {
 	id, root, title string
 	store           plan.Store
 	err             error
+	// brief is the plan brief a new plan opens with, nil for none.
+	brief *chat.BriefMsg
 }
 
 type planWorkspace struct {
@@ -222,11 +224,91 @@ func (m Model) openPlanID(id, title string) (tea.Model, tea.Cmd) {
 	}
 }
 
+// briefKeptNote is what a new plan that already has text says of a brief
+// that was not put in it.
+const briefKeptNote = "Your new plan already has text; the brief is in the chat to copy"
+
+// draftWorkspace is the key of the new plan not yet created, if there is one.
+// A plan that exists is never one.
+func (m Model) draftWorkspace() (uint64, bool) {
+	for key, ws := range m.planWorkspaces {
+		if ws.store.ID() == "" && !ws.screen.Created() {
+			return key, true
+		}
+	}
+	return 0, false
+}
+
+// openBrief opens the New plan screen with a brief the chat drafted: the
+// uncreated draft there is, or a new one.
+func (m Model) openBrief(b chat.BriefMsg) (Model, tea.Cmd) {
+	if m.planner == nil {
+		return m, nil
+	}
+	if key, ok := m.draftWorkspace(); ok {
+		return m.showBrief(key, b)
+	}
+	if m.planOpening {
+		m.note = "a plan is opening; the brief is in the chat to copy"
+		return m, nil
+	}
+	root, planner, ctx := m.root, m.planner, m.planCtx
+	m.planOpening, m.note = true, "opening the plan…"
+	return m, func() tea.Msg {
+		opened, err := planner(ctx, root, "")
+		return planReadyMsg{root: opened.Root, title: "New plan", store: opened.Store, err: err, brief: &b}
+	}
+}
+
+// showBrief shows the draft workspace key with the brief in it, and gives it
+// the keyboard on Title. A draft that already has text is shown as it is, with
+// a note.
+func (m Model) showBrief(key uint64, b chat.BriefMsg) (Model, tea.Cmd) {
+	ws := m.planWorkspaces[key]
+	var fill tea.Cmd
+	if ws.screen.Drafting() {
+		ws.screen, fill = ws.screen.WithDraft(b.Title, b.Request)
+	} else {
+		ws.screen = ws.screen.WithNote(briefKeptNote)
+	}
+	m.planKey, m.planScreen = key, &ws.screen
+	m.planOpen, m.flowsOpen = true, false
+	m.frame.Clear()
+	m, shown := m.takeKeyboard()
+	return m, tea.Batch(workspaceCmd(key, fill), shown)
+}
+
+// takeKeyboard gives the keyboard from the chat to the screen beside it, which
+// stays shown, and shows the screen at the full width when the chat covered it.
+func (m Model) takeKeyboard() (Model, tea.Cmd) {
+	var cmds []tea.Cmd
+	if m.chatView != nil && m.chatView.Zoomed() {
+		*m.chatView = m.chatView.SetZoom(false)
+		var size tea.Cmd
+		m, size = m.resize()
+		cmds = append(cmds, size)
+	}
+	var cmd tea.Cmd
+	if m.chatFocused {
+		m, cmd = m.focusMain()
+	} else {
+		m, cmd = m.syncChat()
+	}
+	return m, tea.Batch(append(cmds, cmd)...)
+}
+
 func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 	m.planOpening = false
 	if msg.err != nil {
 		m.note = "could not open the plan: " + msg.err.Error()
 		return m, nil
+	}
+	if msg.brief != nil {
+		// A draft made while this opened is the one to use.
+		if key, ok := m.draftWorkspace(); ok {
+			m.note = ""
+			return m.showBrief(key, *msg.brief)
+		}
 	}
 	props := map[string]any{"is_new": msg.id == ""}
 	if msg.id != "" {
@@ -240,7 +322,11 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 	if msg.root != "" {
 		branch, _ = gitutil.CurrentBranchIn(msg.root)
 	}
-	screen := plan.New(m.planCtx, msg.store, "").
+	var request string
+	if msg.brief != nil {
+		request = msg.brief.Request
+	}
+	screen := plan.New(m.planCtx, msg.store, request).
 		WithTerminal(m.hasDarkBG, m.superEnter).WithBranch(branch).WithInbox(msg.title)
 	if m.newChat != nil {
 		screen = screen.WithChatKey()
@@ -248,6 +334,9 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 	col := m.layout().column() // planOpen is not yet set, and the column does not depend on it
 	screen, cmd := screen.Update(tea.WindowSizeMsg{Width: col.Dx(), Height: col.Dy()})
 	screen, keys := screen.WithChatStop(m.chatInRing()).SetKeyboard(!m.chatFocused)
+	if msg.brief != nil {
+		screen = screen.WithTitleDraft(msg.brief.Title)
+	}
 	cmd = tea.Batch(cmd, keys)
 	m.planSeq++
 	ws := &planWorkspace{screen: screen, store: msg.store, root: msg.root}
@@ -255,7 +344,13 @@ func (m Model) withPlanReady(msg planReadyMsg) (tea.Model, tea.Cmd) {
 	m.planKey, m.planScreen = m.planSeq, &ws.screen
 	m.planOpen, m.flowsOpen = true, false
 	m.frame.Clear()
-	return m, workspaceCmd(m.planKey, tea.Batch(screen.Init(), cmd))
+	open := workspaceCmd(m.planKey, tea.Batch(screen.Init(), cmd))
+	if msg.brief != nil {
+		var shown tea.Cmd
+		m, shown = m.takeKeyboard()
+		return m, tea.Batch(open, shown)
+	}
+	return m, open
 }
 
 // showFlows shows the flow list, with the last plan shown selected.
@@ -277,6 +372,46 @@ func (m Model) showFlows() (Model, tea.Cmd) {
 	return m, tea.Batch(m.flows.Refresh(), sync)
 }
 
+// answerQuitConfirm answers the pending second-press quit confirmation with
+// msg: quit is true for a second ForceQuit, and any other key drops it.
+func (m Model) answerQuitConfirm(msg tea.KeyPressMsg) (_ Model, quit bool) {
+	if key.Matches(msg, m.keys().ForceQuit) {
+		return m, true
+	}
+	m.confirmPlanQuit, m.note = false, ""
+	return m, false
+}
+
+// updatePlanKey routes a key press while plans are in use.
+func (m Model) updatePlanKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	m.frame.Clear()
+	k := m.keys()
+	if m.confirmPlanQuit {
+		var quit bool
+		if m, quit = m.answerQuitConfirm(msg); quit {
+			return m, tea.Quit
+		}
+	}
+	if next, cmd, ok := m.updateChat(msg); ok {
+		return next, cmd
+	}
+	if key.Matches(msg, k.ForceQuit) {
+		return m.forceQuit()
+	}
+	if !m.screenZoomed() && key.Matches(msg, k.Flows) {
+		return m.showFlows()
+	}
+	if m.planOpen {
+		return m.forwardPlan(msg)
+	}
+	if m.flowsOpen && m.flows != nil {
+		var cmd tea.Cmd
+		*m.flows, cmd = m.flows.Update(msg)
+		return m, cmd
+	}
+	return m, nil
+}
+
 func (m Model) updateWithPlan(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if chat.IsMsg(msg) && m.chatView != nil {
 		var cmd tea.Cmd
@@ -288,6 +423,8 @@ func (m Model) updateWithPlan(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.updateWorkspace(msg.key, msg.msg)
 	case planReadyMsg:
 		return m.withPlanReady(msg)
+	case chat.BriefMsg:
+		return m.openBrief(msg)
 	case flowlist.OpenMsg:
 		return m.openPlanID(msg.ID, msg.Title)
 	case flowlist.ResumeMsg:
@@ -303,32 +440,7 @@ func (m Model) updateWithPlan(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case flowlist.QuitMsg:
 		return m.quitWithPlans()
 	case tea.KeyPressMsg:
-		m.frame.Clear()
-		k := m.keys()
-		if m.confirmPlanQuit {
-			if key.Matches(msg, k.ForceQuit) {
-				return m, tea.Quit
-			}
-			m.confirmPlanQuit, m.note = false, ""
-		}
-		if next, cmd, ok := m.updateChat(msg); ok {
-			return next, cmd
-		}
-		if key.Matches(msg, k.ForceQuit) {
-			return m.forceQuit()
-		}
-		if !m.screenZoomed() && key.Matches(msg, k.Flows) {
-			return m.showFlows()
-		}
-		if m.planOpen {
-			return m.forwardPlan(msg)
-		}
-		if m.flowsOpen && m.flows != nil {
-			var cmd tea.Cmd
-			*m.flows, cmd = m.flows.Update(msg)
-			return m, cmd
-		}
-		return m, nil
+		return m.updatePlanKey(msg)
 	case tea.PasteMsg, tea.MouseMsg:
 		return m.updateMouse(msg)
 	case tea.WindowSizeMsg, tea.BackgroundColorMsg, tea.KeyboardEnhancementsMsg:

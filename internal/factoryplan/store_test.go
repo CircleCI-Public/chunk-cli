@@ -1432,3 +1432,38 @@ func TestStoreApprove(t *testing.T) {
 		assert.Check(t, cmp.Len(cci.Recorder.AllRequests(), 0), "a request reached factory")
 	})
 }
+
+// Create says a plan may exist only when factory gave no answer: a status it
+// answered with, or a rejected token, left none.
+func TestStoreCreateAmbiguousFailure(t *testing.T) {
+	t.Run("no answer", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close() // the connection is lost before any answer
+			}
+		}))
+		t.Cleanup(srv.Close)
+		client, err := circleci.NewClient(circleci.Config{Token: "fake-token", BaseURL: srv.URL})
+		assert.NilError(t, err)
+		store := newStore(client, "", "")
+
+		err = store.Create(context.Background(), "A plan", "a plan", "")
+		assert.Check(t, errors.Is(err, ErrMaybeCreated), "%v", err)
+		assert.Check(t, cmp.Equal(store.ID(), ""))
+	})
+	for name, status := range map[string]int{
+		"401": http.StatusUnauthorized,
+		"500": http.StatusInternalServerError,
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, cci := testClient(t)
+			cci.FactoryStatusCode = status
+			store := newStore(client, "", "")
+
+			err := store.Create(context.Background(), "A plan", "a plan", "")
+			assert.Check(t, cmp.ErrorContains(err, "create the plan in factory"))
+			assert.Check(t, !errors.Is(err, ErrMaybeCreated), "%v", err)
+		})
+	}
+}
