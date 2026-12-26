@@ -10,6 +10,18 @@ type ChatMessage struct {
 	Context string `json:"context,omitempty"`
 }
 
+// ChatBriefRequest asks a repository's chat for a plan brief of its discussion.
+type ChatBriefRequest struct {
+	Root    string `json:"root"`
+	Context string `json:"context,omitempty"`
+}
+
+// ChatBrief is a brief request's answer: Op tags the reply that holds the brief.
+type ChatBrief struct {
+	Op  string     `json:"op"`
+	Log SessionLog `json:"log"`
+}
+
 // SessionLog is a daemon-run session's recent events, after a cursor.
 type SessionLog struct {
 	SessionID string `json:"session_id"`
@@ -45,4 +57,6 @@ type SessionLogEvent struct {
 	Kind   SessionLogKind `json:"kind"`
 	Text   string         `json:"text"`
 	ByTask bool           `json:"by_task,omitempty"`
+	// Op is the brief request this reply answers, "" for any other event.
+	Op string `json:"op,omitempty"`
 }

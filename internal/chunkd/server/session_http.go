@@ -22,15 +22,16 @@ const maxRequestBytes = 64 * 1024
 // demands the bearer token.
 //
 //	POST /chat                                  send a message to a repository's chat, starting or resuming it
+//	POST /chat/brief                            ask a repository's chat for a plan brief of its discussion
 //	GET  /chat                                  a repository's chat's log (?root=<path>&after=N)
 func registerSessionRoutes(mux *http.ServeMux, d *daemon) {
 	mux.HandleFunc("POST /chat", d.handleChatSend)
+	mux.HandleFunc("POST /chat/brief", d.handleChatBrief)
 	mux.HandleFunc("GET /chat", d.handleChatLog)
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
@@ -42,6 +43,51 @@ func writeAPIError(w http.ResponseWriter, err error) {
 		return
 	}
 	http.Error(w, err.Error(), http.StatusInternalServerError)
+}
+
+// chatRepo is the canonical root a chat request names, answering 400 and
+// returning false when it is not the top of a git repository.
+func chatRepo(w http.ResponseWriter, r *http.Request, raw string) (string, bool) {
+	root, err := chatRoot(raw)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return "", false
+	}
+	// The session runs in root, so root must be a repository on this machine,
+	// spelled as its top level.
+	top := gitutil.TopLevelCtx(r.Context(), root)
+	if top == "" || config.CanonicalProjectRoot(top) != root {
+		http.Error(w, fmt.Sprintf("%q is not the top of a git repository", raw), http.StatusBadRequest)
+		return "", false
+	}
+	return root, true
+}
+
+// handleChatBrief asks a repository's chat for a plan brief and answers with
+// its log and the op that tags the reply holding it, or 409 when the chat is
+// answering or a brief is pending.
+func (d *daemon) handleChatBrief(w http.ResponseWriter, r *http.Request) {
+	var req chunkd.ChatBriefRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRequestBytes)).Decode(&req); err != nil {
+		http.Error(w, "decode request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	root, ok := chatRepo(w, r, req.Root)
+	if !ok {
+		return
+	}
+	req.Root = root
+	c := d.chats.get(root)
+	if c == nil {
+		http.Error(w, "the chunk daemon is shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	out, err := c.brief(req)
+	if err != nil {
+		writeAPIError(w, err)
+		return
+	}
+	writeJSON(w, out)
 }
 
 // handleChatSend sends a message to a repository's chat and
@@ -57,16 +103,8 @@ func (d *daemon) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "text required", http.StatusBadRequest)
 		return
 	}
-	root, err := chatRoot(msg.Root)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	// The session runs in root, so root must be a repository on this machine,
-	// spelled as its top level.
-	top := gitutil.TopLevelCtx(r.Context(), root)
-	if top == "" || config.CanonicalProjectRoot(top) != root {
-		http.Error(w, fmt.Sprintf("%q is not the top of a git repository", msg.Root), http.StatusBadRequest)
+	root, ok := chatRepo(w, r, msg.Root)
+	if !ok {
 		return
 	}
 	msg.Root = root
@@ -80,7 +118,7 @@ func (d *daemon) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, log)
+	writeJSON(w, log)
 }
 
 // handleChatLog answers with a repository's chat's log from
@@ -104,8 +142,8 @@ func (d *daemon) handleChatLog(w http.ResponseWriter, r *http.Request) {
 	}
 	c := d.chats.lookup(root)
 	if c == nil {
-		writeJSON(w, http.StatusOK, chunkd.SessionLog{Events: []chunkd.SessionLogEvent{}})
+		writeJSON(w, chunkd.SessionLog{Events: []chunkd.SessionLogEvent{}})
 		return
 	}
-	writeJSON(w, http.StatusOK, c.run.view(after))
+	writeJSON(w, c.run.view(after))
 }

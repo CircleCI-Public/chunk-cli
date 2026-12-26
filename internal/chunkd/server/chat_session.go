@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/CircleCI-Public/chunk-cli/internal/chunkd"
 	"github.com/CircleCI-Public/chunk-cli/internal/config"
@@ -140,6 +143,9 @@ type chat struct {
 func (c *chat) send(msg chunkd.ChatMessage) (chunkd.SessionLog, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.run.pendingOp() != "" {
+		return chunkd.SessionLog{}, &apiError{status: http.StatusConflict, msg: briefPendingMsg}
+	}
 	c.disarmIdle()
 	c.run.note(chunkd.SessionLogMessage, msg.Text)
 	if !c.run.opened() {
@@ -161,6 +167,53 @@ func (c *chat) send(msg chunkd.ChatMessage) (chunkd.SessionLog, error) {
 		c.run.note(chunkd.SessionLogProblem, chatProblem(err))
 	}
 	return c.run.view(-1), nil
+}
+
+const (
+	briefPendingMsg = "a plan brief is being drafted; send again once it is done"
+	chatBusyMsg     = "the chat is answering; send again once it is done"
+)
+
+// brief asks the session for a plan brief of its discussion, logging "/plan"
+// as the developer's message. It refuses, with a 409, while the session is
+// mid-turn or a brief is pending; the reply to the instruction carries the
+// returned op. A session that cannot be reached is a problem in the log, and
+// clears the pending brief.
+func (c *chat) brief(req chunkd.ChatBriefRequest) (chunkd.ChatBrief, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.run.pendingOp() != "" {
+		return chunkd.ChatBrief{}, &apiError{status: http.StatusConflict, msg: briefPendingMsg}
+	}
+	if c.run.view(-1).Busy {
+		return chunkd.ChatBrief{}, &apiError{status: http.StatusConflict, msg: chatBusyMsg}
+	}
+	c.disarmIdle()
+	op := uuid.NewString()
+	c.run.note(chunkd.SessionLogMessage, "/plan")
+	fail := func(err error) (chunkd.ChatBrief, error) {
+		c.run.setOp("")
+		c.run.note(chunkd.SessionLogProblem, chatProblem(err))
+		return chunkd.ChatBrief{Op: op, Log: c.run.view(-1)}, nil
+	}
+	if !c.run.opened() {
+		rec, err := c.open(c.root)
+		if err == nil {
+			_, err = c.run.open(rec)
+		}
+		if err != nil {
+			return fail(err)
+		}
+	}
+	text := factory.ChatBriefInstruction
+	if req.Context != "" {
+		text = req.Context + "\n\n" + text
+	}
+	c.run.setOp(op)
+	if _, err := c.run.send(text, func() (string, error) { return c.root, nil }); err != nil {
+		return fail(err)
+	}
+	return chunkd.ChatBrief{Op: op, Log: c.run.view(-1)}, nil
 }
 
 // chatProblem is what the conversation says when a message could not

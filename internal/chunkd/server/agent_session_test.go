@@ -563,3 +563,42 @@ func TestSessionStartProblem(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerTagsTheBriefReply(t *testing.T) {
+	r, fs := newTestRunner(t)
+	r.setOp("op-1")
+	_, err := r.send("brief", inDir)
+	assert.NilError(t, err)
+	assert.Check(t, cmp.Equal(r.pendingOp(), "op-1"))
+	fs.session(0).reply("# Brief")
+	waitNext(t, r, 1)
+	assert.Check(t, cmp.Equal(r.pendingOp(), ""))
+	// A later reply is not the brief's, so a stale one cannot be taken for it.
+	_, err = r.send("more", inDir)
+	assert.NilError(t, err)
+	fs.session(0).reply("ok")
+	v := waitNext(t, r, 2)
+	assert.Check(t, cmp.DeepEqual(v.Events, []chunkd.SessionLogEvent{
+		{Seq: 0, Kind: chunkd.SessionLogReply, Text: "# Brief", Op: "op-1"},
+		{Seq: 1, Kind: chunkd.SessionLogReply, Text: "ok"},
+	}))
+}
+
+func TestRunnerClearsPendingBriefOnProblem(t *testing.T) {
+	r, fs := newTestRunner(t)
+	r.setOp("op-1")
+	_, err := r.send("brief", inDir)
+	assert.NilError(t, err)
+	fs.session(0).events <- factory.AgentEvent{Problem: errors.New("boom")}
+	waitNext(t, r, 1)
+	assert.Check(t, cmp.Equal(r.pendingOp(), ""))
+}
+
+func TestRunnerClearsPendingBriefOnStop(t *testing.T) {
+	r, _ := newTestRunner(t)
+	r.setOp("op-1")
+	_, err := r.send("brief", inDir)
+	assert.NilError(t, err)
+	r.stop()
+	assert.Check(t, cmp.Equal(r.pendingOp(), ""))
+}

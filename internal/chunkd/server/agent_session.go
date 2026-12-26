@@ -85,7 +85,9 @@ type runner struct {
 	activity string
 	// sends counts the messages sent, so a reply's end of the turn does not
 	// undo a send made while onReply ran.
-	sends   int
+	sends int
+	// op is the brief request the next reply answers, "" for none.
+	op      string
 	log     sessionLog
 	stopped bool
 }
@@ -253,6 +255,7 @@ func (r *runner) forward(a AgentSession, ended chan struct{}) {
 			continue
 		}
 		var reply, byTask bool
+		var op string
 		switch {
 		case ev.Activity != nil:
 			line := ev.Activity.Line()
@@ -260,9 +263,11 @@ func (r *runner) forward(a AgentSession, ended chan struct{}) {
 			r.busy, r.activity = true, line
 		case ev.TurnEnded != nil:
 			reply, byTask = true, ev.TurnEnded.ByTask
-			r.appendLocked(chunkd.SessionLogReply, ev.TurnEnded.Reply, byTask)
+			op, r.op = r.op, ""
+			r.appendOpLocked(chunkd.SessionLogReply, ev.TurnEnded.Reply, byTask, op)
 		case ev.Problem != nil:
 			r.appendLocked(chunkd.SessionLogProblem, ev.Problem.Error(), false)
+			r.op = ""
 			r.busy, r.activity = false, ""
 		}
 		onReply, sends := r.onReply, r.sends
@@ -285,8 +290,23 @@ func (r *runner) forward(a AgentSession, ended chan struct{}) {
 	if a == r.agent {
 		// Nothing is working once the session has gone.
 		r.busy, r.activity = false, ""
+		r.op = ""
 	}
 	r.mu.Unlock()
+}
+
+// setOp makes the next reply answer the brief request op.
+func (r *runner) setOp(op string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.op = op
+}
+
+// pendingOp is the brief request still unanswered, "" for none.
+func (r *runner) pendingOp() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.op
 }
 
 // note appends an event the runner's owner has to say.
@@ -299,8 +319,14 @@ func (r *runner) note(kind chunkd.SessionLogKind, text string) {
 // appendLocked appends an event to the log, dropping the oldest past
 // maxSessionLog. The caller must hold mu.
 func (r *runner) appendLocked(kind chunkd.SessionLogKind, text string, byTask bool) {
+	r.appendOpLocked(kind, text, byTask, "")
+}
+
+// appendOpLocked is appendLocked for an event that answers the brief request
+// op, "" for none. The caller must hold mu.
+func (r *runner) appendOpLocked(kind chunkd.SessionLogKind, text string, byTask bool, op string) {
 	l := &r.log
-	l.events = append(l.events, chunkd.SessionLogEvent{Seq: l.oldest + len(l.events), Kind: kind, Text: text, ByTask: byTask})
+	l.events = append(l.events, chunkd.SessionLogEvent{Seq: l.oldest + len(l.events), Kind: kind, Text: text, ByTask: byTask, Op: op})
 	if drop := len(l.events) - maxSessionLog; drop > 0 {
 		n := copy(l.events, l.events[drop:])
 		clear(l.events[n:])
@@ -344,6 +370,7 @@ func (r *runner) stop() {
 	a, ended, rec := r.agent, r.ended, r.record
 	r.record = nil
 	r.busy, r.activity = false, ""
+	r.op = ""
 	r.mu.Unlock()
 	if a != nil && !already {
 		if err := a.Stop(); err != nil {

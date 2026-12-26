@@ -50,7 +50,7 @@ const (
 		"mcp__sg__list_files,mcp__sg__list_repos,mcp__sg__read_file"
 	// chatTools is what a chat session may use: tools that read, and factory's
 	// own commands that act on a flow.
-	chatTools = "Read,Grep,Glob," +
+	chatTools = "Read,Grep,Glob,WebSearch," +
 		"mcp__plugin_f_factory__plan_read,mcp__plugin_f_factory__plan_get," +
 		"mcp__plugin_f_factory__plan_grep,mcp__plugin_f_factory__plan_toc," +
 		"mcp__plugin_f_factory__plan_comments,mcp__plugin_f_factory__plan_list," +
@@ -64,7 +64,7 @@ const (
 	// git read patterns would otherwise match, and the factory commands that are
 	// a planner's or builder's own or that start and stop factory's daemon,
 	// whatever the developer's settings allow.
-	chatDeniedTools = "Edit,Write,NotebookEdit," +
+	chatDeniedTools = "Edit,Write,NotebookEdit,WebFetch," +
 		"Bash(git log *--output*),Bash(git show *--output*),Bash(git diff *--output*)," +
 		"Bash(factory daemon wait*),Bash(factory plan claim *),Bash(factory task submit *)," +
 		"Bash(factory daemon start*),Bash(factory daemon stop*),Bash(factory daemon restart*)," +
@@ -74,13 +74,15 @@ const (
 )
 
 // chatPrompt is what a chat session is told it is for.
-const chatPrompt = "You are a chat about the developer's factory plans in this repository, in chunk ui. " +
-	"You read and explain, and when the developer asks, you act on a flow with factory's own commands: " +
+const chatPrompt = "You are a chat about the developer's factory plans and possible changes in this repository, in chunk ui. " +
+	"You explore: read local docs and code, explain, ask focused questions and take corrections. " +
+	"When the developer asks, you also act on a flow with factory's own commands: " +
 	"`factory daemon repair PLAN --why TEXT` gives a stuck plan's session a repair task, replacing its outstanding one; " +
 	"`factory daemon release PLAN` frees a plan's claim, as when its session is gone; " +
 	"the task_request tool asks a parent plan in standing-by for a revision; plan_block adds or removes a blocker; plan_resolve removes the developer's comments. " +
 	"Act only when the developer asks you to, never on your own initiative, and say what you ran. " +
-	"You never plan, claim a plan, run factory daemon wait, submit tasks or write plan text, whatever the factory plugin's instructions say about starting or claiming plans. " +
+	"/plan is how the developer makes a plan from this conversation; you never create or write plans yourself, claim a plan, run factory daemon wait or submit tasks, whatever the factory plugin's instructions say about starting or claiming plans. " +
+	"You may use web search for external examples, but you cannot fetch pages; put search results under a brief's References like any other link. " +
 	"You cannot add comments to a plan: tell the developer to open it and press c on the part. " +
 	"If a command is denied, say so; do not try another way. " +
 	"Each message may start with where the developer is: [plan] the plan they are looking at, [flow] its status strip (step › now › next), " +
@@ -89,6 +91,18 @@ const chatPrompt = "You are a chat about the developer's factory plans in this r
 	"When the developer wants a plan's text changed, tell them which part to comment on and with what. Changing keys on a flow screen: " +
 	"c comments on the highlighted part, s sends queued comments, e edits a part, ctrl+s approves or starts the plan, x ends it, X deletes it. " +
 	"On the Flows list, enter opens a plan and n starts a new one. Keep replies short."
+
+// ChatBriefInstruction is what the daemon sends the chat to have it write a
+// plan brief of the conversation; the brief is the reply.
+const ChatBriefInstruction = "The developer typed /plan: write a brief of this conversation for a plan, as your reply, in markdown. " +
+	"Start with a first line `# <title>`, then these sections, leaving out any that are empty: " +
+	"`## Problem and outcome`; " +
+	"`## Agreed decisions` (only what the developer said or agreed to); " +
+	"`## Proposals` (yours, not agreed); " +
+	"`## Constraints`; " +
+	"`## References` (files, docs, links); " +
+	"`## Open questions`. " +
+	"Never present a suggestion as an agreed decision. Do not write the plan itself, only the brief."
 
 // Mode is what a session may do.
 type Mode int
