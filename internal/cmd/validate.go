@@ -282,7 +282,10 @@ func runValidateCmdE(cmd *cobra.Command, args []string, opts *validateOpts) erro
 
 	// An explicit --sidecar-id is read before target preparation fills it in: a
 	// parallel command's runs then go one after another on that sidecar.
-	explicitSidecar := opts.sidecarID != ""
+	// The daemon adds --sidecar-id for a sidecar it created itself and marks it
+	// --temporary-sidecar. Nobody named that sidecar, so it does not pin the run
+	// to one sidecar and --parallel still applies.
+	explicitSidecar := opts.sidecarID != "" && !opts.temporary
 	executionPlan := planValidationExecution(cfg, opts, name)
 	needsSidecar := executionPlan.PoolSize > 0 || len(executionPlan.ParallelCommands) > 0
 
@@ -399,10 +402,10 @@ func planValidationExecution(cfg *config.ProjectConfig, opts *validateOpts, name
 	case opts.local:
 		placement = validate.PlacementLocal
 	}
-	plan := validate.PlanCommands(commands, placement, validateParallelism(opts.parallel, opts.sidecarID))
+	plan := validate.PlanCommands(commands, placement, validateParallelism(opts.parallel, explicitValidateSidecarID(opts)))
 	// An explicit --sidecar-id runs a parallel command's runs on that sidecar, so
 	// it is needed even when no other remote command is selected.
-	if opts.sidecarID != "" && plan.PoolSize == 0 && len(plan.ParallelCommands) > 0 {
+	if explicitValidateSidecarID(opts) != "" && plan.PoolSize == 0 && len(plan.ParallelCommands) > 0 {
 		plan.PoolSize = 1
 	}
 	return plan
@@ -416,6 +419,15 @@ const defaultValidateParallelism = 3
 // validateParallelism resolves the max sidecars a run may use. PlanCommands
 // still clamps this to the number of remote commands actually selected.
 //
+// explicitValidateSidecarID returns the --sidecar-id the caller chose, or ""
+// when the sidecar was created by the daemon for this run (--temporary-sidecar).
+func explicitValidateSidecarID(opts *validateOpts) string {
+	if opts.temporary {
+		return ""
+	}
+	return opts.sidecarID
+}
+
 // An explicit --sidecar-id always forces exactly one: it names a single
 // target the caller chose, not a pool to grow around it.
 func validateParallelism(parallel int, explicitSidecarID string) int {
