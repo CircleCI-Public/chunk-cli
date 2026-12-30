@@ -414,6 +414,17 @@ func TestPlanValidationExecutionSpreadsMultipleRemoteCommands(t *testing.T) {
 		assert.Equal(t, len(plan.RemoteCommands), 3)
 		assert.Equal(t, plan.PoolSize, 1)
 	})
+
+	t.Run("daemon temporary sidecar does not pin to one sidecar", func(t *testing.T) {
+		plan := planValidationExecution(cfg, &validateOpts{parallel: 3, sidecarID: "sidecar-123", temporary: true}, "")
+		assert.Equal(t, len(plan.RemoteCommands), 3)
+		assert.Equal(t, plan.PoolSize, 3)
+	})
+
+	t.Run("daemon temporary sidecar keeps the default parallelism", func(t *testing.T) {
+		plan := planValidationExecution(cfg, &validateOpts{sidecarID: "sidecar-123", temporary: true}, "")
+		assert.Equal(t, plan.PoolSize, defaultValidateParallelism)
+	})
 }
 
 func TestValidateRejectsRemoteAndLocalFlagsTogether(t *testing.T) {
