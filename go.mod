@@ -20,7 +20,7 @@ require (
 	github.com/hashicorp/go-retryablehttp v0.7.8
 	github.com/segmentio/analytics-go/v3 v3.4.0
 	github.com/sethvargo/go-envconfig/v2 v2.0.0
-	github.com/shirou/gopsutil/v4 v4.26.11
+	github.com/shirou/gopsutil/v4 v4.26.12
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/yuin/goldmark v1.8.8
